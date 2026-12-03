@@ -85,7 +85,7 @@ fixed-point oracle. The gated quantity is therefore an **estimated cycle count**
 | # | Criterion |
 |---|---|
 | P1 | Estimated cycles per frame, candidate ≤ oracle for every module at its shipping configuration (NS policy 1, AGC 10/0, AEC, HPF), at 16 and 8 kHz |
-| P2 | NS: oracle / candidate ≥ 2.0 (replaces B7's QEMU throughput) |
+| P2 | Retired 2026-12-03 by the maintainer ("no slower is fine"): NS is held to P1 (oracle / candidate ≥ 1.0) like every module. The former target (≥ 2.0) is reported, not gated. Reason: the feasibility spike (§6) showed that a neural gain estimator, the main route to a large quality gain, fits within P1 but not within 2.0 |
 | P3 | Instruction counts reproduce exactly across two runs (otherwise the measurement is void) |
 Report-only: raw instruction counts, QEMU MS/s (the current CI number), the absolute AEC budget of §4.3 (0.15 MS/s). Authoritative
 number, once per release candidate: an on-device run on a T31 or T23 (`clock_gettime` over 10 s of 10 ms frames), recorded next to the

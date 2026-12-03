@@ -153,6 +153,24 @@ Development half, policy 1, delay-compensated Zimtohrli: 16 kHz +0.026 (30 of 34
 weakest is car at −0.03. Under the earlier point-mean form of B1 and B2 both hold on development data; the interval form of B1 has not been computed, and with 8-10 files per type it may fail for car. The footprint (§3a) and performance (§3b) rules have not been measured. B9 and the test half are not yet measured, and the
 development figures are optimistic because that half was used to choose among about ten builds.
 
+**First scoring of the interval rule (2026-12-03, candidate `e98aed6`, oracle `475278e` built for the host, development half FA+MK,
+n = 34, policy 1; lag exactly 96/48 samples on every file):**
+
+| Rate | babble (n 7) | car (n 9) | office (n 9) | road (n 9) | Overall | Worst file |
+|---|---|---|---|---|---|---|
+| 16 kHz | +0.136 [−0.059, +0.318] FAIL | −0.035 [−0.090, +0.013] FAIL | +0.041 [−0.072, +0.140] FAIL | +0.005 [−0.017, +0.028] pass | +0.031 [−0.022, +0.086], B2 pass | C_09_NOISE_FA (babble) −0.351, **B3 FAIL** |
+| 8 kHz | +0.164 [+0.063, +0.280] pass | −0.026 [−0.110, +0.053] FAIL | −0.027 [−0.083, +0.020] FAIL | +0.022 [−0.021, +0.073] pass | +0.026 [−0.018, +0.071], B2 pass | C_14_NOISE_FA (car) −0.275, B3 pass |
+
+Means are mean delta [95% bootstrap interval]. Raw / oracle / candidate means: 16 kHz 3.453 / 3.578 / 3.609, 8 kHz 3.657 / 3.808 / 3.833.
+The 8 kHz point mean reproduces the earlier figure (+0.0255 vs +0.024); 16 kHz gives +0.031 against +0.026 (29 of 34 files within
+−0.05 against 30), cause not investigated. Findings: (1) with 7-9 files per type the intervals are 0.1-0.4 wide, so B1 fails on
+spread as much as on the mean (babble at 16 kHz has the largest mean gain and still fails); the TCD development half is too small to
+pass or fail the interval rule with confidence. (2) B3 fails on a single babble file at 16 kHz (−0.351; the same file is +0.12 at
+8 kHz), and C_14_NOISE_FA (car) is −0.18 and −0.28; both need a look as possible defects. (3) The "8 gate clips" are C_02-C_05 as
+FA and FG; the FG four belong to the spent test half, so the default set is the 34 development files (38 with the four FA gate
+clips: same verdicts except babble at 16 kHz, which passes B1 at −0.041). Policy 2 (report-only): 16 kHz overall −0.007, worst
+−0.496 (C_12_NOISE_MK); 8 kHz +0.035, worst −0.262.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

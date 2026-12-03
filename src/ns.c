@@ -333,7 +333,7 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 	const float floor_val = floor_table[pol];
 	/* Absence-prior cap: looser for the quality policies, strict for the very
 	 * aggressive one so it keeps its deep stationary-noise attenuation. */
-	static const float qcap_table[4] = { 0.60f, 0.60f, 0.60f, 0.95f };
+	static const float qcap_table[4] = { 0.85f, 0.85f, 0.85f, 0.95f };
 	const float q_cap = qcap_table[pol];
 	const float xi_min = 1e-3f;
 

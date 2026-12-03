@@ -34,10 +34,10 @@
 #define NS_NOISE_UPD_CAP  3.0f   /* max |Y|^2 / noise accepted by the noise update */
 #define NS_SPP_SPAN       3
 #define NS_FRAME_P_GAIN   1.5f
-#define NS_HOLD_GAMMA     5.0f   /* smoothed power / noise estimate above which a bin is treated as signal */
+#define NS_HOLD_GAMMA     3.0f   /* smoothed power / noise estimate above which a bin is treated as signal */
 #define NS_HOLD_AD        0.995f /* noise update weight for such bins (slow rise) */
-#define NS_PRES_NOISE_BIAS 3.0f  /* noise scale in the presence likelihood (speech-like noise is tracked low) */
-#define NS_WARMUP_FRAMES  40     /* frames over which the suppression depth ramps in */
+#define NS_PRES_NOISE_BIAS 4.0f  /* noise scale in the presence likelihood (speech-like noise is tracked low) */
+#define NS_WARMUP_FRAMES  50     /* frames over which the suppression depth ramps in */
 #define NS_WARMUP_FLOOR   0.6f   /* gain floor in the first frame of the ramp */
 #define NS_MCRA_DELTA     28.0f   /* S/Smin ratio above which a bin is speech-like */
 

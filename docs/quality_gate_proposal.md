@@ -99,13 +99,15 @@ oracle. Each axis is reported separately; no axis offsets another.
 None of these sets has been used by this project, so all are sealed. They are scored only in the `holdout` CI job, which runs on
 manual dispatch (`workflow_dispatch`, input `score_holdout`), once per release candidate; constants are never chosen on them. Processing
 runs on host builds of both libraries (§3c covers MIPS numerics). Data is downloaded by URL, checked against a SHA-256 pinned in the
-repository, reduced to 16 kHz mono int16 and cached by GitHub Actions; no audio is committed to the repository.
+repository, stored as mono int16 at its native rate and cached by GitHub Actions (rates are converted at scoring time); no audio is committed to the repository.
 
 | Set | Source | Size | Use |
 |---|---|---|---|
 | H1 | DNS Challenge 2020/2021 dev test set (`dns3public` `datasets.dev_testset.tar.bz2`, CC BY 4.0) | 167 MB | NS, synthetic clips with clean references |
 | H2 | DNS Challenge V2+V3 combined blind set (`V2_V3_Challenge_Combined_Blindset.zip`, CC BY 4.0) | 778 MB | NS, blind noisy clips, no references |
+| H1-FB | DNS Challenge fullband dev test set (`datasets_fullband.dev_testset_fullband.tar.bz2`, 48 kHz, CC BY 4.0) | 430 MB | NS at 32 and 48 kHz, synthetic clips with clean references |
 | H3 | AEC Challenge Interspeech 2021 blind set (`blind_test_set_interspeech2021.zip`, 16 kHz, real devices) | 894 MB | AEC: far-end single talk, near-end single talk, double talk |
+| H4 | AEC Challenge ICASSP 2022 blind set (`blind_test_set_icassp2022.zip`, 48 kHz) | 2.8 GB | AEC at 32 and 48 kHz |
 
 Metrics: Zimtohrli as in §1 where a clean reference exists (H1); DNSMOS P.835 (`sig_bak_ovr.onnx`, onnxruntime, 16 kHz) for SIG, BAK
 and OVRL where it does not (H2, and H1 report-only); AECMOS (`AECMOS_local`, scored portion as its README defines) for echo and
@@ -116,11 +118,18 @@ policy 1, with the paired bootstrap 95% interval of §3 B1.
 |---|---|
 | H-N1 | H1 synthetic clips, 16 kHz and 8 kHz: B1 and B3 of §3, grouped by SNR band (0-10, 10-20, 20+ dB) in place of noise type if the metadata gives the SNR, otherwise over all clips; H1's real recordings (no reference) are scored like H2 |
 | H-N2 | H2, 16 kHz: lower bound of the OVRL delta ≥ −0.05 and of the SIG delta ≥ −0.05 (speech kept), for each subset (V2, V3, emotional, mouse-click) |
+| H-N4 | H1-FB synthetic clips at 48 kHz and 32 kHz (resampled from 48): B1 and B3 of §3 on full-band Zimtohrli, grouped as in H-N1 |
 | H-N3 | "Improved" claim for NS: overall lower bound > 0 on H1 Zimtohrli and on H2 OVRL |
 | H-A1 | H3: per scenario, lower bound of the AECMOS echo-DMOS delta ≥ −0.05 (far-end single talk, double talk) and of the other-DMOS delta ≥ −0.05 (near-end single talk, double talk) |
 | H-A2 | H3, far-end single talk: median ERLE no more than 3 dB below the oracle's |
-H3 is not scored until the AEC development rule (architecture doc §4.9) passes or its deviations are accepted, as for the TCD
-test half. 8 kHz rows on DNSMOS and AECMOS (output upsampled to 16 kHz) are report-only: both models expect 16 kHz wideband speech.
+| H-A3 | H4 at 48 and 32 kHz: H-A2 on ERLE; AECMOS rows as H-A1 only if an AECMOS model accepts that rate, otherwise report-only on output downsampled to 16 kHz |
+H3 and H4 are not scored until the AEC development rule (architecture doc §4.9) passes or its deviations are accepted, as for the TCD
+test half. Rates: every set is scored at each library rate it can support (8, 16, 32, 48 kHz): a 16 kHz set at 8 and 16 kHz, a 48 kHz set at all
+four. Input is resampled to the rate, processed, and scored at that rate by Zimtohrli and ERLE; DNSMOS and AECMOS expect 16 kHz, so
+their rows at other rates (output resampled to 16 kHz) are report-only. At 32 and 48 kHz the vendor `libimp` passes consecutive
+160-sample slices of full-rate audio as one band (§2.1 of the architecture doc), and the driver must feed the library the same way;
+the oracle has the same limit, so these rows measure whether the candidate improves on it. Until now no 32/48 kHz quality has been
+measured (the TCD clips carry almost nothing above 8 kHz).
 Licence note: the DNS data keeps its sources' terms (DEMAND is CC BY-SA 3.0); the project only downloads it in CI and redistributes
 nothing.
 

@@ -135,7 +135,7 @@ policy 1, with the paired bootstrap 95% interval of §3 B1.
 | H-A1 | H3: per scenario, lower bound of the AECMOS echo-DMOS delta ≥ −0.05 (far-end single talk, double talk) and of the other-DMOS delta ≥ −0.05 (near-end single talk, double talk) |
 | H-A2 | H3, far-end single talk: median ERLE no more than 3 dB below the oracle's |
 | H-A3 | H4 at 48 kHz: H-A1 with the fullband AECMOS model, and H-A2 on ERLE. At 32 kHz: H-A2 on ERLE; AECMOS report-only (output resampled to 48 kHz) |
-H3 and H4 are not scored until the AEC development rule (architecture doc §4.9) passes or its deviations are accepted, as for the TCD
+H3 and H4 are not scored until the AEC development rule (§3h, which replaces the §4.9 rule of the architecture doc for that purpose) passes or its deviations are accepted, as for the TCD
 test half. Rates: every set is scored at each library rate it can support (8, 16, 32, 48 kHz): a 16 kHz set at 8 and 16 kHz, a 48 kHz set at all
 four. Input is resampled to the rate, processed, and scored at that rate by Zimtohrli and ERLE; DNSMOS and AECMOS expect 16 kHz, so
 their rows at other rates (output resampled to 16 kHz) are report-only. At 32 and 48 kHz the vendor `libimp` passes consecutive
@@ -191,6 +191,83 @@ drawn uniformly within four bins of 150 clips each, 0-5, 5-10, 10-15 and 15-20 d
 frame, noise level as RMS. If the mix peaks above 0.99, mix and clean reference are scaled by the same factor. No padding, no reverberation. Stored as 48 kHz
 mono FLAC pairs with index.csv (speaker, source file, window, noise class and clips, SNR, bin); the mixing script and its hashes are committed with the manifest.
 H-N4 groups by these four bins.
+
+## 3h. AEC development rule (written 2026-12-03, before any build of this round is scored, and before the harness is rebuilt)
+Goal of the round: close the steady-ERLE gap to the oracle `475278e` (architecture doc §4.9: 6 to 18 dB below it at 16 kHz,
+up to 36 dB at 8 kHz) with the fixes §4.9 names: a residual-echo estimate that drives the suppressor, a variable step size
+(or a shadow filter), and a divergence guard. The baseline is HEAD `fd1d2bf` (`src/aec.c` as of `561639e`). This rule replaces
+the R1-R7 rule of §4.9 for this round. It keeps that rule's thresholds and adds a numeric bound to R6, the divergence checks and the
+footprint and performance clauses.
+
+**Data (development only).** (1) The synthetic far/near harness, built from the clean TCD-VoIP references of the development
+speakers FA and MK only. (2) The TCD development half itself only as that speech source; TCD-VoIP has no far-end reference, so
+none of its degraded clips can score an AEC. Nothing else is used to choose a constant. **Sealed until this rule passes, or the
+maintainer accepts its deviations:** the TCD test speakers FG and ML (the AEC test half, unspent), H3 and H4 (§3e).
+
+**Harness (specification; the November scratch harness is lost and is rebuilt to this text).** Committed as `scripts/aec_harness.py`
+and `scripts/aec_driver.c` before variant 1 is scored. Its SHA-256 and the commit are entered here at that point. A later harness change
+is a dated amendment, and every variant already scored, plus the oracle, is re-scored under it.
+- Driver: `dlopen` of each library (host builds by commit, `scripts/build_host_libs.sh`), `audio_process_aec_create(rate, NULL)`
+  (no profile), two 10 ms frames per `aec_process` call (raptor's 20 ms capture), output written in place into `near`.
+- Stream per instance, one far speaker and one near speaker, the two different (FA far / MK near and MK far / FA near): segment A far
+  only 8 s, B double talk 6 s, C far only 5 s, D near only 4 s, E far only 6 s with a changed echo path. Speech is a concatenation of
+  the speaker's clean TCD sentences, resampled from 48 kHz with `resample_poly`.
+- Echo path: the far signal goes through a loudspeaker soft clip `y = c * tanh(x / c)` with c = 12 x the far-signal RMS, then an
+  impulse response with a pure delay d and an exponentially decaying noise tail (RT60 150 ms, seeded). Segment E uses a fresh tail
+  draw with the same d, plus a 20 % change in d (rounded to whole samples). The echo is scaled to 0 dB or +6 dB against the near
+  speech (active-speech level, 10 ms frames within 40 dB of the loudest). White microphone noise is added at -65 dBFS.
+- Grid: 16 kHz with d = 20, 60, 100 ms; 8 kHz with d = 20, 60, 100, 180 ms; echo 0 and +6 dB; 8 instances per cell (2 pairings x
+  4 seeds; seeds fixed in the script; sentence order drawn by numpy `default_rng(20261203 + instance)`). 14 cells, 112 streams per
+  library.
+- Extra streams: (i) path change 100 -> 40 ms and 20 -> 100 ms at 16 kHz in segment E (4 instances each); (ii) divergence
+  stimuli at 16 kHz with d = 20, 60, 100 ms and at 8 kHz with d = 100 ms. One is a harmonic far end (voiced-speech-like harmonics of a
+  moving pitch, gated on and off, pure delayed echo, no noise); the other is a stationary 500 Hz tone through the same path; (iii) a
+  far end that is silent throughout.
+- Latency: each build's output latency is measured by cross-correlation on segment D (near only) and the output is advanced by
+  it before any measure. It is reported per build. A build whose latency exceeds the baseline's (160 samples at 16 kHz, 80 at 8 kHz)
+  fails A9.
+
+**Measures.** ERLE(window) = 10 log10(sum mic^2 / sum out^2) over the window, mic = echo + noise (the AEC Challenge definition).
+Steady ERLE = segment A seconds 4-8. Convergence time = the earliest t in A after which every 250 ms window up to the end of A has
+ERLE >= 15 dB. If there is none, the time is "never". Reconvergence time = the same in E, measured from the path change. Double-talk
+quality = Zimtohrli (§1, full length of segment B, 48 kHz resampled, latency-advanced) of the output against the clean near speech
+of B. Near-speech gain in double talk = the level of the output's near component against the input's near component in B. It is
+measured with a second run of the same stream in which only the echo of B is replaced by zeros (segment A is identical and the
+libraries are deterministic, so the state at the start of B is the same). The second run
+does not count as a variant.
+Per-cell statistic = median over the 8 instances. Zimtohrli deltas use the paired bootstrap of §3 B1 (10 000 resamples over
+instances, seed 20261203), pooled per rate and echo level (24 instances at 16 kHz, 32 at 8 kHz).
+
+| # | Criterion (all must hold, at 16 and 8 kHz) |
+|---|---|
+| A1 | Steady ERLE: per cell, candidate median >= oracle median - 3 dB, and >= 25 dB wherever the oracle's median is >= 25 dB |
+| A2 | Convergence: per cell, candidate median convergence time <= oracle median + 0.1 s ("never" fails). The absolute 500 ms of §4.2 is report-only here, because the oracle itself misses it on this harness (0.9-1.3 s) |
+| A3 | Double talk: per rate and echo level, the lower bound of the mean Zimtohrli delta vs the oracle >= -0.05. Per cell, the candidate's median near-speech gain >= the oracle's - 1.0 dB (the candidate may attenuate the near speaker less, not more) |
+| A4 | Recovery after double talk: per cell, the median ERLE over segment C (all 5 s) >= oracle median - 3 dB |
+| A5 | Transparency: segment D, per cell, median level change of the output against the mic within ±0.5 dB, and the mean Zimtohrli delta vs the oracle >= -0.05. With a far end silent throughout, the output equals the input to within 0.1 dB |
+| A6 | Path change: per cell, median reconvergence time <= 1.0 s, and median ERLE over seconds 3-6 of E >= oracle median - 3 dB. The extra path-change streams (100 -> 40, 20 -> 100 ms) are report-only |
+| A7 | Delay reach: no cell where the oracle's steady median is >= 15 dB and the candidate's is below 15 dB |
+| A8 | Divergence: on every divergence stimulus, no 500 ms window has output energy more than 1 dB above the mic, and steady ERLE >= 20 dB on the harmonic far end. A unit test that encodes this check (harmonic far end, 16 kHz, 60 ms) is added and must fail on at least one deliberately unguarded build (step 0.8, round robin) |
+| A9 | Latency no greater than the baseline's. All unit tests pass (host, ASan+UBSan, `qemu-mipsel -cpu XBurstR2`), including `test_aec_delay_paths` unchanged. The ABI check passes. The defect sweep passes: call sizes of 1, 2 and 4 frames give the same output, digital silence, a full-scale far end and full-scale near end (no wrap, no NaN), create/free cycles, 8 and 16 kHz. Any bug found goes in architecture doc §4.6 |
+| A10 | §3a F1-F3 for the AEC (heap after create, peak heap, process stack) and §3b P1 for the AEC (howvec cycles per frame under `-cpu XBurstR2`, 16 and 8 kHz): candidate <= oracle. QEMU MS/s and the §4.2 0.15 MS/s budget are report-only |
+
+Report-only: ERLE over segment B with the echo-only shadow run (echo leak in double talk); the absolute §4.2 numbers; AECMOS
+(`AECMOS_local`, 16 kHz model) on segments A, B and D of the 16 kHz streams, for the baseline and for the chosen build at least, so a
+surprise at H-A1 is visible early. AECMOS never decides a build.
+
+**Budget and choice.** At most 12 variants are scored on the full grid, each counted and listed in §6 (an "AEC round" table, one row
+per variant: commit or patch hash, per-cell ERLE delta, A1-A10 verdicts). Exploratory runs on single instances during development
+are allowed and are logged in the round ledger, not counted. The baseline (HEAD) is scored first under the rebuilt harness as
+row 0 and is not counted. Before variant 1, the harness is validated. The oracle against itself must give zero deltas and pass every
+criterion. The baseline's steady-ERLE medians must reproduce the "after" table of §4.9 to within 3 dB per cell; a larger difference is
+explained and recorded before going on. Choice: among variants that pass A1-A10, the one with the highest minimum, over the 16 kHz
+cells, of the steady-ERLE delta vs the oracle; ties go to fewer cycles. If none passes, the round is reported as negative with the
+failing criteria, `src/aec.c` keeps its best passing state or the baseline, and the sealed sets stay sealed unless the maintainer
+accepts named deviations.
+
+**After a pass.** (1) The chosen build is scored once on the TCD test half (FG far / ML near and the reverse, same grid and seeds
+offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
+result may change a constant. A failure is reported, and a fix needs fresh held-out data.
 
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,

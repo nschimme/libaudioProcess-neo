@@ -1,0 +1,137 @@
+# Proposed release gate: quality, footprint, performance (DRAFT for approval — not adopted, not wired into CI)
+
+Status: draft. No candidate is scored with this rule until it is approved. The thresholds were chosen after the
+current results were known, so they are justified from the project goal (match or improve on the original, no
+catastrophic rows) and not tuned to the current build. Where the current build misses a criterion it is stated in §6.
+
+## 1. Metric
+- **Gating metric: Zimtohrli, full length, delay-compensated.** The project has decided to trust Zimtohrli.
+  Two defects in the current CI script (`compute_mos`) must be fixed first, because they bias any comparison:
+  1. **Truncation:** it cuts the clip to 3.5 s.
+  2. **No delay compensation:** Zimtohrli does no alignment. A clean clip delayed by 96 samples drops from 4.96 to 4.34,
+     and 160 samples scores higher than 96. The oracle and the candidate both delay audio by a known amount (96 samples at
+     16 kHz, 48 at 8 kHz), so each output is advanced by that known delay before scoring. The cross-correlation lag is logged
+     as a check, and any file whose measured lag disagrees by more than 2 samples is flagged.
+- **ViSQOL is report-only.** It aligns internally. The two metrics disagree in places (for example on car noise) and neither is
+  validated on suppressed audio; the draft therefore reports both and never computes a delta across them.
+- `tests/process_wav.c` hardcodes policy 2 for the NS; it gets a policy argument so the gate can score the shipping default.
+
+## 2. What is scored
+- **Reference oracle:** commit `475278e`, the build Thingino ships (WebRTC NS, AGC and AEC), built by CI and kept as `oracle` for all
+  three axes. A host build needs a stub defining `WebRtc_GetCPUInfo` as a function-pointer variable plus empty `aec_rdft_init_sse2` and
+  `WebRtcAec_InitAec_SSE2`. Deltas are against the oracle, never against `main` or `github.base_ref` (what CI uses today); once `main`
+  contains this work it stops being WebRTC and the comparison to the original would vanish. (The NS of `1f0a840`, used for the NS
+  results so far, equals `475278e`'s to float rounding, rel. RMS about 2e-7, so those results stand.)
+- **Policies:** policy 1 is primary (the default when NS is enabled); policy 2 is reported alongside.
+- **Rates:** 16 kHz and 8 kHz. At 8 kHz clips are resampled, processed, and (for ViSQOL) output and a band-limited reference
+  upsampled to 16 kHz. 32/48 kHz is out of scope until real wideband captures exist (the TCD clips carry almost nothing above 8 kHz).
+- **Clips:** every noise type (babble, car, office, road) at all gains, split by speaker. Default set: the development half
+  (speakers FA, MK) plus the 8 current gate clips. The test half (FG, ML) runs only behind an explicit flag, once per release
+  candidate, and is never used to choose a constant.
+- **Chain rows:** the shipping chain HPF -> NS policy 1 -> AGC (target 10 dBFS, compression 0) at 16 and 8 kHz, through both libraries,
+  scored with the same delay compensation (the chain's known delay is the NS delay; AGC and HPF add none).
+- **Other conditions:** clean-speech transparency (each `R_` reference through the NS); competing-speaker clips (the dataset's
+  SNRs are the strings 10, 20, 30 and 40, not 0, 6 and 12, which is why the current battery selects none); echo clips scored at the
+  NS stage and through the chain (no AEC runs in these rows, so they are not labelled AEC).
+
+## 3. Blocking rule (all must hold)
+| # | Criterion |
+|---|---|
+| B1 | Per noise type: the lower bound of the paired bootstrap 95% interval of the mean Zimtohrli delta vs the oracle ≥ −0.05 at policy 1, at 16 kHz and at 8 kHz (10 000 resamples over files, fixed seed) |
+| B2 | Overall mean delta ≥ 0 at policy 1 at both rates. An "improved" claim additionally needs the overall interval's lower bound > 0 on data not used to choose the build; otherwise the result is reported as "equivalent" |
+| B3 | No single file below −0.30 |
+| B4 | Clean-speech transparency: mean delta vs the oracle ≥ −0.05 |
+| B5 | Noise-reduction floor: per type, pause-frame attenuation no more than 3 dB below the oracle's, so a pass-through cannot pass |
+| B6 | NS delay no greater than the oracle's (96 samples at 16 kHz, 48 at 8 kHz), measured by cross-correlation |
+| B7 | The unit tests pass (host, and under `-cpu XBurstR2`, §3c); the NS speed criterion moved to P2 |
+| B8 | The ABI symbol check passes (19 names) |
+| B9 | Competing-speaker clips: per-SNR mean delta ≥ −0.05 (not yet measured for the current build) |
+| B10 | Chain rows (§2): B1 and B3 applied to the chain at both rates |
+
+## 3a. Footprint rule (all must hold; both libraries built for MIPS with their own Makefile, same toolchain, stripped)
+| # | Criterion |
+|---|---|
+| F1 | Static RAM: `.data` + `.bss` of the candidate ≤ the oracle's |
+| F2 | Per-instance heap of each module at 8 and 16 kHz (bytes live after `create` + `set_config`, and the peak during 1000 process calls), counted by a malloc interposer: candidate ≤ oracle for NS, AGC and AEC |
+| F3 | Peak stack of each `*_process` call (painted-stack high-water mark under QEMU): candidate ≤ oracle |
+| F4 | Code: `.text` of the candidate ≤ the oracle's. The §1 target (≤ 50 %) is reported against, not gated |
+RAM (F1-F3) matters more than flash on these cameras. CI today only prints the file size (`make size`); nothing is compared.
+
+## 3b. Performance rule
+Wall-clock time under QEMU does not transfer to the camera: the Thingino QEMU (`gtxaspec/qemu`, branch `ingenic-txx`) documents that
+it runs FPU code 2-5x slower and integer code 1.5-3x faster than XBurst silicon, which biases a float candidate against a
+fixed-point oracle. The gated quantity is therefore an **estimated cycle count**, fixed here before any scoring:
+- **Emulator:** the fork's linux-user `qemu-mipsel` (commit `9654eb8`, `--target-list=mipsel-linux-user --enable-plugins`), `-cpu XBurstR2`,
+  with the stock `libhowvec.so` plugin. howvec has no MIPS classes; it prints a hit count per opcode, which is deterministic (two runs
+  byte-identical). `libips` cannot be used: it is a rate cap and aborts in linux-user mode.
+- **Classes and weights (cycles per instruction):** FP = major opcode 0x11 (COP1) or 0x13 (COP1X), weight 1/0.27 = 3.70; everything
+  else (integer, branches, loads and stores including `lwc1`/`swc1`), weight 1/0.74 = 1.35. Source: the only silicon IPC figures the
+  fork publishes (`contrib/ingenic/README.md` "Timing", XBurst1 T21/T31): "dependent floating point" 0.27 and "typical integer code"
+  0.74. The FP weight is the worst case the table offers, so it is biased against a float candidate and in favour of the fixed-point
+  oracle; a pass is therefore conservative. The XBurst2 (T41) weights 1/0.66 and 1/0.71 are reported alongside, not gated.
+- **Per frame:** a driver runs one module at its shipping configuration for N = 1000 frames of 10 ms and for N = 0 (setup only);
+  estimated cycles per frame = (C(1000) − C(0)) / 1000. Same driver, input and N for both libraries.
+| # | Criterion |
+|---|---|
+| P1 | Estimated cycles per frame, candidate ≤ oracle for every module at its shipping configuration (NS policy 1, AGC 10/0, AEC, HPF), at 16 and 8 kHz |
+| P2 | NS: oracle / candidate ≥ 2.0 (replaces B7's QEMU throughput) |
+| P3 | Instruction counts reproduce exactly across two runs (otherwise the measurement is void) |
+Report-only: raw instruction counts, QEMU MS/s (the current CI number), the absolute AEC budget of §4.3 (0.15 MS/s). Authoritative
+number, once per release candidate: an on-device run on a T31 or T23 (`clock_gettime` over 10 s of 10 ms frames), recorded next to the
+estimate so the weighting's error is known. The fork builds in about 35 s; the unit tests pass under `-cpu XBurstR2` (16 test functions; the suite's banner says 11, a
+cosmetic defect).
+
+## 3c. Numerics on the camera's FPU
+XBurstR2 flushes denormal inputs to zero and runs FR=0; the x86 host does neither. The unit tests and the quality battery's
+processing step are run once per release candidate under `qemu-mipsel -cpu XBurstR2`, and the largest output difference against the
+host run is reported. A unit-test failure there blocks.
+
+## 3d. Combined decision
+A build passes only if the quality rule (§3), the footprint rule (§3a) and the performance rule (§3b) all hold against the same
+oracle. Each axis is reported separately; no axis offsets another.
+
+## 4. Report-only (never blocking)
+Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
+the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.
+
+## 5. Validating the gate before trusting it
+- The oracle scored against itself must give exactly 0 on every row and pass.
+- Known-bad builds must fail: the original over-subtraction NS (`75e00c4`), which scored −0.30 on the development half.
+- Unprocessed audio as the candidate must fail B5.
+- The script must reproduce the delay check (96 samples) and refuse to score a file whose measured lag disagrees.
+- A build with a padded static table must fail F1 or F4; an NS built at `-O0` must fail P1.
+- The oracle against itself gives equal footprint and identical instruction counts.
+- Estimate the QEMU runtime (files × 2 libraries × rates, plus scoring) before anyone proposes replacing the CI step.
+
+## 6. Where the current build stands (context, not part of the rule)
+Development half, policy 1, delay-compensated Zimtohrli: 16 kHz +0.026 (30 of 34 files), 8 kHz +0.024 (28 of 34); per type the
+weakest is car at −0.03. Under the earlier point-mean form of B1 and B2 both hold on development data; the interval form of B1 has not been computed, and with 8-10 files per type it may fail for car. The footprint (§3a) and performance (§3b) rules have not been measured. B9 and the test half are not yet measured, and the
+development figures are optimistic because that half was used to choose among about ten builds.
+
+## 7. Known limits of the metrics
+ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
+tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for
+unprocessed degradations, so neither metric is validated on noise-suppression artifacts. Real recordings from a camera (quiet
+indoor, TV or conversation, road, with far-end speech) are the next held-out set; the NS and AGC test halves are spent, so until those
+recordings exist no new "improved" claim (B2) can be made. A short blind listening test (about 10 clips at policy 1: oracle, candidate,
+raw) per release candidate is the tie-breaker where the metric and listeners might disagree.
+
+## 8. First footprint measurement (2026-12-03, candidate `1246fdb` vs oracle `475278e`, MIPS, each tree's own Makefile, stripped)
+Measured before any change, against the §3a rule as written above. Scripts: malloc interposer and painted-stack driver
+(makecontext, 512 KiB stack, 32-byte baseline subtracted) run under `qemu-mipsel`; kept in the session scratchpad, not the repo.
+
+| Item | Oracle | Candidate | Ratio | Rule |
+|---|---|---|---|---|
+| `.text` | 74406 | 28689 | 0.39 | F4 pass (§1 target ≤ 0.50 met) |
+| `.data` + `.bss` | 332 | 10136 | 30.5 | **F1 fail**: 9948 B of FFT tables in `src/fft.c` built at load into `.bss` |
+| Heap, NS (p1/p2, 8/16 kHz) | 27156 | 7756 | 0.29 | F2 pass |
+| Heap, AGC 16 kHz (10/0) | 668 | 84 | 0.13 | F2 pass |
+| Heap, AEC 16 / 8 kHz | 328608 | 135608 / 139276 | 0.41 / 0.42 | F2 pass |
+| Stack, `ns_process` | 5224 | 3556 | 0.68 | F3 pass |
+| Stack, `agc_process` | 292 | 1192 | 4.08 | **F3 fail** (`int32_t gains[AGC_CHUNK]` and its callees) |
+| Stack, `aec_process` | 17696 | 12340 | 0.70 | F3 pass |
+
+No process call allocates; every instance frees to zero. `-fstack-usage` call chains agree with the painted stack within about 70 B.
+Total RAM for one NS instance (static + heap + stack) is 15448 B against the oracle's 32712 B, so the two failures are per-item
+regressions, not a net increase. Oracle defect noted (not ours to fix): its `.so` omits `libm` from NEEDED (`-lm` before the
+objects with `--as-needed`), so `dlopen` fails unless libm is already loaded.

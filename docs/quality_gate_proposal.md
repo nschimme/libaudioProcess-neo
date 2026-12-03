@@ -135,3 +135,19 @@ No process call allocates; every instance frees to zero. `-fstack-usage` call ch
 Total RAM for one NS instance (static + heap + stack) is 15448 B against the oracle's 32712 B, so the two failures are per-item
 regressions, not a net increase. Oracle defect noted (not ours to fix): its `.so` omits `libm` from NEEDED (`-lm` before the
 objects with `--as-needed`), so `dlopen` fails unless libm is already loaded.
+
+### 8a. After the fixes (candidate with the FFT tables in `.rodata` and the AGC scratch array removed, same method)
+
+| Item | Oracle | Candidate before | Candidate after | Ratio after | Rule |
+|---|---|---|---|---|---|
+| `.text` (`size`) | 74406 | 28689 | 37216 | 0.50 | F4 pass (the tables moved to read-only data; the §1 target is met only to rounding, 0.5002) |
+| `.data` + `.bss` | 332 | 10136 | 176 (data 160, bss 16) | 0.53 | **F1 pass** |
+| Heap, NS | 27156 | 7756 | 7756 | 0.29 | F2 pass |
+| Heap, AGC 16 kHz (10/0) | 668 | 84 | 84 | 0.13 | F2 pass |
+| Heap, AEC 16 / 8 kHz | 328608 | 135608 / 139276 | 135608 / 139276 | 0.41 / 0.42 | F2 pass |
+| Stack, `ns_process` | 5224 | 3556 | 3548 | 0.68 | F3 pass |
+| Stack, `agc_process` | 292 | 1192 | 176 | 0.60 | **F3 pass** |
+| Stack, `aec_process` | 17696 | 12340 | 12332 | 0.70 | F3 pass |
+
+Stripped file 30444 -> 38984 B (oracle 76360 B). Output is bit-identical to before the fixes (NS, AEC and AGC hashes, host, sanitizers and MIPS/QEMU); see
+`modern_replacement_architecture.md` section 4.6 items 4 and 5. With these fixes F1-F4 all hold.

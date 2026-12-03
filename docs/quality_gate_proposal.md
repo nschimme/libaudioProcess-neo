@@ -189,7 +189,7 @@ NS policy 1, AGC 10/0 mode 2, AEC with a delayed near-end copy, HPF 300 Hz. XB2 
 
 - **P1** pass: all 8 rows candidate <= oracle (smallest margin: HPF, 1.24x).
 - **P2** pass: NS oracle / candidate = 2.24 at 16 kHz and 2.29 at 8 kHz (>= 2.0).
-- **P3** pass: all 32 candidate and 32 oracle run pairs (and a further full candidate repeat) give byte-identical howvec logs.
+- **P3** pass: all 32 repeat pairs (16 per library, plus a further full candidate repeat) give byte-identical howvec logs.
 - The FFT-negation change cost NS about +1.5% and AEC about +1.3% estimated cycles (NS 16k 156,497 before, 158,847 after; the `gain`
   initialisation adds about 0.4% more).
 

@@ -146,6 +146,8 @@ the referenced role moved to H5 and the fullband DNS dev set (the same clips at 
 from DEMAND; this project never tuned on DEMAND, so the set is unused here. Licence note: the DNS data keeps its sources' terms (DEMAND is CC BY-SA 3.0); the project only downloads it in CI and redistributes
 nothing.
 
+**Spent sets (added 2026-12-03, after the scoring of section 9):** H1, H2 and H5 are SPENT for release candidate G3 (`5f54018`): each was scored once, results in section 9. They stay SEALED against changing any constant: a later candidate that was tuned after reading section 9 can no longer use them as independent evidence. H3 and H4 are still sealed and unprocessed.
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.
@@ -323,3 +325,73 @@ per-sample `biquad_process` through a function call for each sample, with the co
 call/return overhead every time. Raw instructions per frame: 8199 (oracle) vs 6140 (candidate) at 16 kHz (160 samples, 51.2 vs 38.4
 per sample), 4119 vs 3100 at 8 kHz (80 samples). Disassembly of both `audio_process_hpf_process` functions confirms the per-sample
 `bal` in the oracle and a tail call into the block function in the candidate. Report-only; no rule depends on it.
+
+## 9. Held-out scoring, release candidate G3 (2026-12-03, candidate `5f54018`, oracle `475278e`)
+H1, H2 and H5 (section 3e) scored once, NS only, policy 1 gated, policy 2 report-only. H3 and H4 were not processed. Script `scripts/score_holdout.py`
+(committed before the sealed data was read, `999de48`); host builds `scripts/build_host_libs.sh` (gcc -O2, each commit's own Makefile source list, the
+MIPS-only `*_mips.c` files emptied, the documented oracle stub; libraries named `lib_475278e.so` and `lib_5f54018.so`); driver `scripts/ns_driver.c`
+(80-sample calls at 8 kHz, 160 at 16/32/48 kHz as one band with the real rate in set_config, as libimp). Delay advanced by the known 96 samples
+(48 at 8 kHz); bootstrap 10 000 resamples over files, seed 20261203. `fetch_holdout.py --check` reported H1-H5 and the models ok before scoring.
+Every cell is candidate minus oracle, mean [95% bootstrap interval].
+
+**Validation before the sealed data (D1, same script, 400 clips, 3200 jobs).** Oracle Zimtohrli scores equal the earlier scoring bit for bit
+(8-file smoke test: maximum difference 0.0). Policy 1 overall: 16 kHz +0.0162 [+0.0087, +0.0239], 8 kHz +0.0177 [+0.0082, +0.0272], equal to the
+G3 row of section 6 (+0.0162 / +0.0177). B1 pass (min noise-type lower bound -0.047 / -0.045 as in section 6; 0 failures), B3 worst -0.170 / -0.253 (0 files
+at or below -0.30). Report-only on D1 equal section 6 too: ViSQOL +0.009 / +0.008, PESQ +0.004 / -0.006, DNSMOS SIG -0.049 / -0.057, BAK -0.017 / -0.033, OVRL -0.011 / -0.022.
+Lag 96 (16/32/48 kHz) and 48 (8 kHz) on 400 of 400 files, both libraries, none flagged.
+
+### 9a. H-N1: H5 (VoiceBank+DEMAND test, 824 clips, five DEMAND noises, SNR 2.5-17.5 dB), Zimtohrli, policy 1: **FAIL at all four rates (B3)**
+| Rate | SNR 2.5 (n 207) | 7.5 (n 206) | 12.5 (n 207) | 17.5 (n 204) | Overall | B1 | B3 worst (files below -0.30) | H-N1 |
+|---|---|---|---|---|---|---|---|---|
+| 48 kHz | +0.0497 [+0.0371,+0.0646] | +0.0472 [+0.0356,+0.0591] | +0.0408 [+0.0247,+0.0592] | +0.0451 [+0.0267,+0.0638] | +0.0457 [+0.0381,+0.0536] | pass | p257_158 (office, 7.5 dB) -0.3134 (1) | **FAIL** |
+| 32 kHz | +0.0405 [+0.0306,+0.0507] | +0.0443 [+0.0323,+0.0562] | +0.0441 [+0.0289,+0.0616] | +0.0662 [+0.0483,+0.0857] | +0.0487 [+0.0414,+0.0564] | pass | p257_158 (office, 7.5 dB) -0.4212 (1) | **FAIL** |
+| 16 kHz | +0.0317 [+0.0218,+0.0414] | +0.0468 [+0.0372,+0.0563] | +0.0546 [+0.0336,+0.0813] | +0.0621 [+0.0444,+0.0799] | +0.0488 [+0.0409,+0.0573] | pass | p257_115 (office, 17.5 dB) -0.3119 (2) | **FAIL** |
+| 8 kHz | +0.0357 [+0.0211,+0.0504] | +0.0427 [+0.0318,+0.0536] | +0.0353 [+0.0213,+0.0498] | +0.0698 [+0.0542,+0.0856] | +0.0458 [+0.0386,+0.0528] | pass | p232_214 (bus, 12.5 dB) -0.4016 (1) | **FAIL** |
+
+Raw / oracle / candidate means: 48 kHz 2.473 / 2.570 / 2.616; 32 kHz 2.480 / 2.613 / 2.662; 16 kHz 2.714 / 2.963 / 3.011; 8 kHz 3.150 / 3.357 / 3.402.
+B1 passes in every SNR group at every rate (lowest lower bound +0.0211); B3 alone fails. The five files at or below -0.30 (policy 1) are
+p257_158 (-0.313 at 48 kHz, -0.421 at 32 kHz; oracle 3.226 / 3.344, candidate 2.913 / 2.923), p232_190 (psquare, 2.5 dB, 16 kHz, -0.306),
+p257_115 (office, 17.5 dB, 16 kHz, -0.312) and p232_214 (bus, 12.5 dB, 8 kHz, -0.402). Next worst per rate: -0.269 (48 kHz), -0.273 (32 kHz), -0.248 (16 kHz),
+-0.286 (8 kHz). Files below -0.05: 105, 87, 91, 121 of 824. By noise (48 kHz, not a rule): bus +0.103, office +0.087, cafe +0.032, psquare +0.026, living -0.019 [-0.029,-0.008].
+No lag problem: oracle and candidate lag 96 (16/32/48 kHz) and 48 (8 kHz) on 824 of 824 files at both policies, none flagged, no output equal to its input.
+Cross-check: the failing files are single outliers under a gain-smoothed enhancer, not a systematic offset: the same two Zimtohrli rules pass on the means.
+
+### 9b. H-N2: DNSMOS P.835 at 16 kHz, policy 1: **PASS in every group**
+| Group | n | SIG oracle / cand | SIG delta [95% CI] | OVRL oracle / cand | OVRL delta [95% CI] | BAK delta [95% CI] (report-only) | H-N2 |
+|---|---|---|---|---|---|---|---|
+| H1 (DNS 2020/21 dev test, real recordings) | 448 | 2.952 / 2.939 | -0.0128 [-0.0320,+0.0055] | 2.259 / 2.234 | -0.0243 [-0.0379,-0.0108] | -0.0780 [-0.1009,-0.0544] | PASS |
+| H2 V2 | 700 | 3.101 / 3.108 | +0.0078 [-0.0046,+0.0196] | 2.453 / 2.438 | -0.0153 [-0.0253,-0.0056] | -0.0739 [-0.0912,-0.0570] | PASS |
+| H2 V3 | 600 | 3.149 / 3.146 | -0.0025 [-0.0131,+0.0084] | 2.443 / 2.427 | -0.0162 [-0.0253,-0.0075] | -0.0504 [-0.0654,-0.0358] | PASS |
+| H2 emotional | 600 | 3.139 / 3.132 | -0.0062 [-0.0190,+0.0060] | 2.454 / 2.423 | -0.0312 [-0.0418,-0.0208] | -0.0948 [-0.1142,-0.0759] | PASS |
+| H2 mouse-click | 99 | 3.292 / 3.290 | -0.0015 [-0.0174,+0.0139] | 2.734 / 2.712 | -0.0225 [-0.0399,-0.0058] | -0.0570 [-0.0823,-0.0330] | PASS |
+| H1 + H2 pooled (1999 + 448 = 2447 files) | 2447 | 3.102 / 3.100 | -0.0023 [-0.0088,+0.0039] | 2.427 / 2.405 | -0.0213 [-0.0266,-0.0163] | -0.0733 [-0.0822,-0.0644] | not a rule |
+
+Lower bounds: SIG -0.0320 (H1, the lowest) to -0.0046; OVRL -0.0418 (emotional, the lowest) to -0.0253, all above -0.05 but the OVRL margins are 0.008-0.025.
+The candidate is below the oracle on OVRL in every group (all intervals exclude 0) and on BAK by 0.05-0.09 (its noise attenuation is lower than the oracle's); BAK is not a rule.
+Worst files (OVRL, policy 1): H1 Piano_near_fileid_10 -0.845, Car_near_fileid_10 -0.598; H2 laughter_2_desktop -0.806, fan_near_11 -0.774, fan_far_sad_2 -0.742 (SIG: H2 Laptop_Fan -1.459, H1 Guitar_far_6 -1.271, H1 doorshutting_near_yelling_11 -1.163).
+Lag 96 on 448 of 448 (H1) and 1999 of 1999 (H2) files, both libraries; none flagged.
+
+### 9c. H-N3 ("improved" claim)
+| Rate | H5 Zimtohrli overall lower bound | > 0 | 16 kHz: H1+H2 OVRL lower bound | > 0 | "improved" |
+|---|---|---|---|---|---|
+| 48 kHz | +0.0381 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+| 32 kHz | +0.0414 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+| 16 kHz | +0.0409 | yes | -0.0266 | **no** | **no** (OVRL lower bound -0.0266, the pooled OVRL delta is -0.0213) |
+| 8 kHz | +0.0386 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+The Zimtohrli and the DNSMOS results point in opposite directions at 16 kHz: Zimtohrli on clean-referenced H5 says better by +0.049, DNSMOS OVRL on real unreferenced recordings says slightly worse
+by -0.021. At 16 kHz, where both are measured, the candidate is therefore not shown to be improved; the claim would be "equivalent" under B2's wording.
+
+### 9d. Report-only
+H5 policy 1, 16 kHz (n 824): ViSQOL +0.0348 [+0.0188,+0.0504] (oracle 2.232, candidate 2.267; worst p257_243 -0.740, p257_192 -0.701); PESQ wb **-0.0552** [-0.0691,-0.0415]
+(2.361 / 2.306; the only measure that moves against the candidate on H5); DNSMOS SIG +0.0212 [+0.0081,+0.0333], BAK +0.0133 [+0.0010,+0.0252], OVRL +0.0389 [+0.0288,+0.0486].
+H5 policy 1, 8 kHz: ViSQOL +0.0989 [+0.0844,+0.1134] (2.753 / 2.852; worst p232_308 -0.933), PESQ nb -0.0001 [-0.0053,+0.0051], DNSMOS SIG +0.0234 [+0.0098,+0.0356], BAK +0.0021, OVRL +0.0355 [+0.0249,+0.0453].
+H5 policy 2 Zimtohrli overall: 48 kHz +0.0615, 32 kHz +0.0646, 16 kHz +0.0750, 8 kHz +0.0876 (all lower bounds above +0.05); worst files -0.625 (48 kHz), -0.626 (32 kHz), -0.372 (16 kHz), -0.377 (8 kHz); files at or below -0.30: 5, 5, 4, 2.
+H1 and H2 at 8 kHz (policy 1, DNSMOS, output resampled to 16 kHz), SIG / OVRL delta: H1 -0.0195 / -0.0301; V2 +0.0064 / -0.0179; V3 -0.0011 / -0.0169; emotional -0.0021 / -0.0263; mouse-click +0.0033 / -0.0139; pooled -0.0024 / -0.0218.
+H1 and H2 policy 2, 16 kHz, SIG / OVRL delta: H1 -0.0006 / -0.0224; V2 +0.0170 / -0.0171; V3 -0.0026 / -0.0212; emotional +0.0122 / -0.0302; mouse-click -0.0081 / -0.0308; pooled +0.0068 / -0.0228
+(8 kHz pooled +0.0077 / -0.0214). At 8 kHz, ViSQOL and PESQ were computed on H5 (not on H1/H2, which have no reference).
+
+### 9e. Runtime and notes
+Wall time on 12 processes (the machine was shared and at load 25-30): H5 915 s (6592 jobs), H1 1203 s (1792 jobs), H2 4647 s (7996 jobs); D1 validation 532 s (3200 jobs).
+Each file and rate was processed once per policy; nothing was re-run, and no setting was changed after the sealed results were read. A work-list typo or pipeline defect was not found:
+the validation reproduces section 6 exactly and the oracle outputs are bit-identical to the earlier D1 oracle. Two things the reader should know: (1) B3 is a single-file rule and fails on 1-2 of 824 files at each rate
+by 0.002-0.12 below the line; (2) the D1 headroom of the build (lower bounds only 0.003-0.005 above B1's line) did not carry over as a risk: on H5 every B1 lower bound is above +0.02, so the weak spot of G3 on held-out data is the tail, not the mean.

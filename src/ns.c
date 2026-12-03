@@ -30,12 +30,15 @@
 #define NS_MAX_BINS       (NS_MAX_FFT_LEN / 2 + 1)
 #define NS_SUB_WIN_LEN    60
 #define NS_NOISE_FLOOR    1e-9f   /* absolute floor on the noise power estimate */
-#define NS_NOISE_FALL_AD  0.70f  /* noise update weight when power is below the estimate */
-#define NS_NOISE_UPD_CAP  5.0f   /* max |Y|^2 / noise accepted by the noise update */
+#define NS_NOISE_FALL_AD  0.92f  /* noise update weight when power is below the estimate */
+#define NS_NOISE_UPD_CAP  3.0f   /* max |Y|^2 / noise accepted by the noise update */
 #define NS_SPP_SPAN       3
 #define NS_FRAME_P_GAIN   1.5f
-#define NS_HOLD_GAMMA     10.0f  /* smoothed power / noise estimate above which a bin is treated as signal */
+#define NS_HOLD_GAMMA     5.0f   /* smoothed power / noise estimate above which a bin is treated as signal */
 #define NS_HOLD_AD        0.995f /* noise update weight for such bins (slow rise) */
+#define NS_PRES_NOISE_BIAS 3.0f  /* noise scale in the presence likelihood (speech-like noise is tracked low) */
+#define NS_WARMUP_FRAMES  40     /* frames over which the suppression depth ramps in */
+#define NS_WARMUP_FLOOR   0.6f   /* gain floor in the first frame of the ramp */
 #define NS_MCRA_DELTA     28.0f   /* S/Smin ratio above which a bin is speech-like */
 
 struct modern_ns_state {
@@ -389,7 +392,10 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 		 * noise estimate reaches p ~ 1 even if the tracker lags. */
 		float q = 1.0f - spp_l[k];
 		if (q > q_cap) q = q_cap;
-		float v = gamma * xi / (1.0f + xi);
+		/* The presence decision uses the smoothed power (steadier than |Y|^2) against a
+		 * raised noise level; the Wiener gain above keeps the instantaneous gamma. */
+		float gamma_pr = st->smooth_power[k] / (NS_PRES_NOISE_BIAS * (p_noise > NS_NOISE_FLOOR ? p_noise : NS_NOISE_FLOOR));
+		float v = gamma_pr * xi / (1.0f + xi);
 		float pr;
 		if (v > 20.0f) {
 			pr = 1.0f;
@@ -399,8 +405,15 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 		}
 		if (frame_p > pr) pr = frame_p;
 		float g = pr * g_h1 + (1.0f - pr) * floor_val;
-		if (g < floor_val)
-			g = floor_val;
+		/* Warm-up: before the tracker has history, speech present at the start of a
+		 * stream cannot be told from noise, so the depth ramps in over the first frames. */
+		float fl = floor_val;
+		if (st->frame_count <= NS_WARMUP_FRAMES) {
+			float fw = NS_WARMUP_FLOOR + (floor_val - NS_WARMUP_FLOOR) * (float)(st->frame_count - 1) / (float)NS_WARMUP_FRAMES;
+			if (fw > fl) fl = fw;
+		}
+		if (g < fl)
+			g = fl;
 		if (g > 1.0f)
 			g = 1.0f;
 

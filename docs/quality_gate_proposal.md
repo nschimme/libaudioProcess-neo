@@ -354,7 +354,7 @@ p257_158 (-0.313 at 48 kHz, -0.421 at 32 kHz; oracle 3.226 / 3.344, candidate 2.
 p257_115 (office, 17.5 dB, 16 kHz, -0.312) and p232_214 (bus, 12.5 dB, 8 kHz, -0.402). Next worst per rate: -0.269 (48 kHz), -0.273 (32 kHz), -0.248 (16 kHz),
 -0.286 (8 kHz). Files below -0.05: 105, 87, 91, 121 of 824. By noise (48 kHz, not a rule): bus +0.103, office +0.087, cafe +0.032, psquare +0.026, living -0.019 [-0.029,-0.008].
 No lag problem: oracle and candidate lag 96 (16/32/48 kHz) and 48 (8 kHz) on 824 of 824 files at both policies, none flagged, no output equal to its input.
-Cross-check: the failing files are single outliers under a gain-smoothed enhancer, not a systematic offset: the same two Zimtohrli rules pass on the means.
+The failures are single-file outliers (B3 is a one-file rule); the means and every SNR-group interval are well above the B1 line.
 
 ### 9b. H-N2: DNSMOS P.835 at 16 kHz, policy 1: **PASS in every group**
 | Group | n | SIG oracle / cand | SIG delta [95% CI] | OVRL oracle / cand | OVRL delta [95% CI] | BAK delta [95% CI] (report-only) | H-N2 |
@@ -392,6 +392,5 @@ H1 and H2 policy 2, 16 kHz, SIG / OVRL delta: H1 -0.0006 / -0.0224; V2 +0.0170 /
 
 ### 9e. Runtime and notes
 Wall time on 12 processes (the machine was shared and at load 25-30): H5 915 s (6592 jobs), H1 1203 s (1792 jobs), H2 4647 s (7996 jobs); D1 validation 532 s (3200 jobs).
-Each file and rate was processed once per policy; nothing was re-run, and no setting was changed after the sealed results were read. A work-list typo or pipeline defect was not found:
-the validation reproduces section 6 exactly and the oracle outputs are bit-identical to the earlier D1 oracle. Two things the reader should know: (1) B3 is a single-file rule and fails on 1-2 of 824 files at each rate
-by 0.002-0.12 below the line; (2) the D1 headroom of the build (lower bounds only 0.003-0.005 above B1's line) did not carry over as a risk: on H5 every B1 lower bound is above +0.02, so the weak spot of G3 on held-out data is the tail, not the mean.
+Each file and rate was processed once per policy; nothing was re-run, and no setting was changed after the sealed results were read. No pipeline defect was found: the validation reproduces section 6 exactly and the oracle scores are bit-identical to the earlier D1 oracle scores. Two things the reader should know: (1) B3 is a single-file rule and fails on 1-2 of 824 files at each rate
+by 0.006-0.12 below the line (-0.306 to -0.421 against -0.30); (2) on D1 the B1 lower bounds were only 0.003-0.005 above the line, but on H5 every B1 lower bound is above +0.02, so the weak spot of G3 on this held-out set is the tail (B3), not the mean.

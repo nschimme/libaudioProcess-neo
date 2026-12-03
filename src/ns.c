@@ -367,7 +367,10 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 	float gain[NS_MAX_BINS] = {0};
 	for (int k = 0; k < num_bins; k++) {
 		float p_noise = st->noise_power[k];
-		float gamma = st->smooth_power[k] / (p_noise > NS_NOISE_FLOOR ? p_noise : NS_NOISE_FLOOR);
+		/* A posteriori SNR from the instantaneous power. The recursively smoothed
+		 * power stays inside the noise tracker; using it here blurred onsets and
+		 * harmonic peaks and cost about 0.08 Zimtohrli against the WebRTC NS on D1. */
+		float gamma = p[k] / (p_noise > NS_NOISE_FLOOR ? p_noise : NS_NOISE_FLOOR);
 
 		/* Decision-directed a priori SNR -> Wiener gain */
 		float post = gamma - 1.0f;

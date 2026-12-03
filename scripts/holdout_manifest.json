@@ -64,6 +64,57 @@
       ],
       "processed_sha256": "94f736d5a497ddc847c17fa2a32a2356cf55ccef6c9006b0d70fb328450b732f"
     },
+    "H6": {
+      "license": "EARS speech CC BY-NC 4.0 (https://github.com/facebookresearch/ears_dataset/blob/main/LICENSE); ESC-50 noise CC BY-NC 3.0 (commit-pinned LICENSE in the archive)",
+      "seed": 20261205,
+      "built_by": "scripts/make_h6.py (self-mix, docs/quality_gate_proposal.md section 3g)",
+      "archives": [
+        {
+          "name": "p102.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p102.zip",
+          "sha256": "cf191983474e20a47b67684831852a366fcfdd31efd75de867215be2d687808c",
+          "size": 586296796
+        },
+        {
+          "name": "p103.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p103.zip",
+          "sha256": "2f50c26eba3396f5bbfc166abd144ef355f1e4bc175e3119dbba26462d667575",
+          "size": 770808612
+        },
+        {
+          "name": "p104.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p104.zip",
+          "sha256": "f7205d8d8f10db887bb82d961fdbbbce7c903413e8b029aa870f00e3c5ea3b77",
+          "size": 655352696
+        },
+        {
+          "name": "p105.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p105.zip",
+          "sha256": "90fbad09f1b24d5a6c050a5730fd6a3dd9ee13c34b0abc44ceb30ed1b44dcabc",
+          "size": 689562604
+        },
+        {
+          "name": "p106.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p106.zip",
+          "sha256": "70ca5a4688ed782243bb62e61d46c9a306015aeb3f58f78107d186c94a7b094d",
+          "size": 680420380
+        },
+        {
+          "name": "p107.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p107.zip",
+          "sha256": "a70d0162f3719e32b07582f3eee0ff1b31330d362ea590a73699d661c44b921f",
+          "size": 637273192
+        },
+        {
+          "name": "esc50.zip",
+          "url": "https://github.com/karoldvl/ESC-50/archive/33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6.zip",
+          "sha256": "661183a6f53ef04f12c9bd618fed0ddc1713280d6c94a5a5431e844ba6f6a21f",
+          "size": 645832161
+        }
+      ],
+      "script_sha256": "3bbdc58b4a7145ffb884da4093ff163273b83452c466772f5e25d27689d7ce7e",
+      "processed_sha256": "a83dc94ecdc63ace72fd07685f3bce854d7571c3069304fbf3c88e4a250518f9"
+    },
     "H7": {
       "license": "CC BY 4.0 (DNS-Challenge repository data licence), https://github.com/microsoft/DNS-Challenge/blob/master/LICENSE",
       "archive": {

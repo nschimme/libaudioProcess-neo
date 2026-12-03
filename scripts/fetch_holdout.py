@@ -277,6 +277,38 @@ def main():
                 e["file"] = e["name"]
                 p = fetch_verified(e, mdir, a.pin)
             print("models: %d files" % len(s["files"]))
+        elif n == "H6":
+            import importlib.util, shutil, tempfile
+            spec = importlib.util.spec_from_file_location("make_h6", os.path.join(HERE, "make_h6.py"))
+            mk = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mk)
+            if a.pin:
+                s["script_sha256"] = sha256_file(os.path.join(HERE, "make_h6.py"))
+            elif sha256_file(os.path.join(HERE, "make_h6.py")) != s["script_sha256"]:
+                raise SystemExit("make_h6.py differs from the pinned script_sha256")
+            paths = []
+            for e in s["archives"]:
+                e["file"] = e["name"]
+                paths.append(fetch_verified(e, arch, a.pin))
+            if os.path.isdir(os.path.join(out, n)):
+                shutil.rmtree(os.path.join(out, n))
+            ears_dir = os.path.join(arch, "h6_ears")
+            os.makedirs(ears_dir, exist_ok=True)
+            for e, q in zip(s["archives"], paths):  # the six speaker zips are linked under their own names
+                if e["name"].startswith("p"):
+                    link = os.path.join(ears_dir, e["name"])
+                    if os.path.lexists(link):
+                        os.remove(link)
+                    os.symlink(q, link)
+            stats = mk.build({sp: os.path.join(ears_dir, sp + ".zip") for sp in mk.SPEAKERS},
+                             [q for e, q in zip(s["archives"], paths) if e["name"] == "esc50.zip"][0], out)
+            print("H6:", json.dumps(stats))
+            shutil.rmtree(ears_dir)
+            if not a.keep_archives:
+                for q in paths:
+                    os.remove(q)
+            for e in s["archives"]:
+                e.pop("file", None)
         else:
             e = s["archive"]
             e["file"] = e.get("file_name") or os.path.basename(e["url"])
@@ -297,7 +329,7 @@ def main():
             if not a.keep_archives:
                 for q in [p] + list(comp.values()):
                     os.remove(q)
-        for e in ([s["archive"]] + s.get("companions", []) if "archive" in s else s["files"]):
+        for e in (s["files"] if n == "models" else ([s["archive"]] + s.get("companions", []) if "archive" in s else [])):
             e.pop("file", None)
         digest = tree_hash(os.path.join(out, n))
         if a.pin:

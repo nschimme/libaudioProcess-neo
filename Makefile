@@ -39,6 +39,8 @@ $(TARGET_A): $(OBJS)
 $(SRCDIR)/%.o: $(SRCDIR)/%.c
 	$(CC) $(CFLAGS) -c -o $@ $<
 
+$(SRCDIR)/fft.o: $(SRCDIR)/fft_tables.h
+
 clean:
 	rm -f $(OBJS) $(TARGET) $(TARGET_A)
 

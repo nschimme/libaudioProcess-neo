@@ -102,7 +102,10 @@ static void complex_fft(float *__restrict__ a, size_t m, int isgn)
 	radix4_stage1_2(a, m, isgn);
 
 	/* Stages len = 8, 16, ... m */
-	const float *__restrict__ tw_im_table = (isgn > 0 ? tw_stage_fwd_im : tw_stage_inv_im);
+	/* The inverse imaginary twiddles are the exact negation of the forward
+	 * ones, so scale by +-1.0f instead of storing a second table. */
+	const float *__restrict__ tw_im_table = tw_stage_fwd_im;
+	const float tw_sgn = (isgn > 0 ? 1.0f : -1.0f);
 	int off = 2;
 
 	for (size_t len = 8; len <= m; len <<= 1) {
@@ -124,8 +127,8 @@ static void complex_fft(float *__restrict__ a, size_t m, int isgn)
 
 			size_t j = 1;
 			for (; j + 1 < half_len; j += 2) {
-				float w0_re = tw_r[j],     w0_im = tw_i[j];
-				float w1_re = tw_r[j + 1], w1_im = tw_i[j + 1];
+				float w0_re = tw_r[j],     w0_im = tw_sgn * tw_i[j];
+				float w1_re = tw_r[j + 1], w1_im = tw_sgn * tw_i[j + 1];
 
 				float u0_r = p_u[2 * j],     u0_i = p_u[2 * j + 1];
 				float v0_r = p_v[2 * j],     v0_i = p_v[2 * j + 1];
@@ -148,7 +151,7 @@ static void complex_fft(float *__restrict__ a, size_t m, int isgn)
 				p_v[2 * j + 3] = u1_i - vw1_im;
 			}
 			if (j < half_len) {
-				float w_re = tw_r[j], w_im = tw_i[j];
+				float w_re = tw_r[j], w_im = tw_sgn * tw_i[j];
 				float u_re = p_u[2 * j], u_im = p_u[2 * j + 1];
 				float v_re = p_v[2 * j], v_im = p_v[2 * j + 1];
 				float vw_re = v_re * w_re - v_im * w_im;

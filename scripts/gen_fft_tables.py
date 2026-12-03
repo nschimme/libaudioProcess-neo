@@ -53,7 +53,7 @@ def main():
         o.append(emit_array(ctype, "pair_%d_j" % n, [b for _, b in p], str, 16))
         o.append("")
 
-    fre, fim, iim = [], [], []
+    fre, fim = [], []
     length = 4
     while length <= 512:
         half = length >> 1
@@ -61,15 +61,13 @@ def main():
             ang = -2.0 * math.pi * j / length
             fre.append(math.cos(ang))
             fim.append(math.sin(ang))
-            iim.append(-math.sin(ang))
         length <<= 1
     assert len(fre) == 510  # table size is 512, the last two entries stay 0
-    for v in (fre, fim, iim):
+    for v in (fre, fim):
         v.extend([0.0, 0.0])
     h = hexf
     o.append(emit_array("float", "tw_stage_fwd_re", fre, h, 4))
     o.append(emit_array("float", "tw_stage_fwd_im", fim, h, 4))
-    o.append(emit_array("float", "tw_stage_inv_im", iim, h, 4))
     o.append("")
     rre, rim = [], []
     for k in range(MAX_FFT_N // 4 + 1):

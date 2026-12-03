@@ -315,6 +315,9 @@ measures noise removal as much as echo removal, so:
    effect is recorded here: an AEC that leaves background noise in place reads lower ERLE than the oracle's muting even when no echo
    remains. Before H3 or H4 is scored, the report states the noise level of the far-end single-talk clips so that this can be judged.
 
+**Harness after amendment 2 (2026-12-03, before V4):** `scripts/aec_harness.py` SHA-256 `70bdad2ba466f14b017ec3e0263c96fcd1a26109a13f77390c426239a793c647`
+(`aec_driver.c` unchanged). The oracle against itself gives zero deltas and passes A1-A8 on all 164 streams. Row 0 and V1-V3 were re-scored (§6).
+
 **After a pass.** (1) The chosen build is scored once on the TCD test half (FG far / ML near and the reverse, same grid and seeds
 offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
 result may change a constant. A failure is reported, and a fix needs fresh held-out data.
@@ -447,6 +450,15 @@ Steady ERLE medians (segment A, 4-8 s, 8 instances per cell), oracle / candidate
 | V3: two-path + V1 suppressor + filter-independent delay estimate and matched-frame far coherence, floor 0.001 (mode 1), 8k step 0.6/0.45 | 44.5 | 45.2 | 45.1 | 34.0 | 19.6 | 22.6 | 23.0 | 53.5, 62.7 | 20.1, 20.6 | A1-A4, A6, A8 fail (A3 lower bounds -0.08 to -0.51; A8 harmonic 16.9 and 19.6 dB < 20); A5, A7 pass; make test 15/15; state 179520 B; latency unchanged |
 
 Diagnostic after V3 (exploratory, not counted; a scratch copy of the harness with the microphone-noise level as a parameter, frozen file untouched; 2 instances). The oracle writes exact zeros (98.8 % of samples) while the far end is active, so it removes the -65 dBFS microphone noise as well as the echo. V3's far-only output is the microphone noise less 8-14 dB with the noise's spectral tilt; a noise-free run of the same stream gives exact zeros from both libraries. With the noise at -80 or -95 dBFS, V3's steady ERLE equals the oracle's at 16 kHz (58.0-58.4 against 58.3-58.4) and 8 kHz d20 closes to 1.5 dB. The baseline barely moves (35-36 at -65 and 38-39 at -95 dB, 16 kHz), so its gap is echo. **At 16 kHz the A1 gap of V3 is noise passthrough, not echo.** Real gaps that remain: the 8 kHz linear filter at d >= 60 ms (24-26 dB against 51 noise-free), convergence (16k d100 0.62 s noise-free against 0-0.25 s), segment C after double talk (25 dB under the oracle noise-free), and an 11-15 dB echo leak in double talk at 8 kHz. The near speech is damaged less than by the oracle in double talk (-0.6 / -1.6 dB against -2.5 to -3.4).
+
+**Re-scored under amendment 2** (gated measures from the noise-free run; A3 with the echo-free microphone reference; steady ERLE oracle / candidate, dB, echo levels pooled):
+
+| Build | 16k d20 | 16k d60 | 16k d100 | 8k d20 | 8k d60 | 8k d100 | 8k d180 | 16k c0 / c+6 | 8k c0 / c+6 | Verdicts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Row 0 `fd1d2bf` | 58.2 / 50.0 | 58.2 / 50.6 | 58.2 / 49.2 | 56.8 / 33.4 | 56.4 / 31.2 | 57.8 / 31.7 | 57.4 / 30.9 | 64.2 / 29.2, 70.2 / 3.3 | 54.7 / 8.8, 51.6 / 0.9 | A1, A2, A4, A6 fail 18/18; A3 fails 3 pools (16k e6 -0.153); A7 fails 3 coupling cells; A8 fails; A5 passes |
+| V1 | 58.2 / 41.6 | 58.2 / 11.8 | 58.2 / 25.2 | 56.8 / 27.1 | 56.4 / 26.5 | 57.8 / 17.4 | 57.4 / 20.0 | 64.2 / 12.0, 70.2 / 11.7 | 54.7 / 26.5, 51.6 / 26.4 | A1, A2, A4, A6 fail 18/18; A3 fails 16k e6 (-0.127); A7 fails 4 cells; A8 fails; A5 passes |
+| V2 | 58.2 / 38.3 | 58.2 / 38.4 | 58.2 / 40.6 | 56.8 / 21.8 | 56.4 / 16.5 | 57.8 / 17.9 | 57.4 / 20.0 | 64.2 / 38.3, 70.2 / 38.3 | 54.7 / 16.5, 51.6 / 16.5 | A1, A2, A4, A6 fail 18/18; A3 fails 4 pools; A8 fails; A5, A7 pass |
+| V3 | 58.2 / 58.2 | 58.2 / 58.2 | 58.2 / 58.2 | 56.8 / 56.2 | 56.4 / 25.6 | 57.8 / 32.2 | 57.4 / 32.8 | 64.2 / 63.6, 70.2 / 69.6 | 54.7 / 25.6, 51.6 / 25.9 | **A1 passes at 16 kHz and 8k d20**, fails 8k d >= 60 and the 8k coupling cells; A2 fails 18/18 (16k 0.25-0.5 s against 0-0.25; 8k 2.6-5.6 s); A3 fails 4 pools (lower bounds -0.095, -0.279, -0.360, -0.498); A4 fails (segment C 19 / 12.5 dB against 58); A6 fails (16k 1.1-3.6 s); A8 fails (harmonic 16k d20, d100 < 20 dB); A5, A7 pass |
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

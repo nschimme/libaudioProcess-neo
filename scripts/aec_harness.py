@@ -172,10 +172,11 @@ def gen_grid_stream(spec, refs_dir, zip_path, speakers):
     near = scale_to_dbfs(near, fs, LEVEL_DB + cpl - spec["echo_db"])
     noise = np.random.default_rng(BASE_SEED + 300 + i).standard_normal(N) * 10 ** (NOISE_DBFS / 20) * 32768
     mic = echo + near + noise
+    mic_nf = echo + near                                               # amendment 2: noise-free run, mic noise zero
     b0, b1 = sec(8), sec(14)
     mic2 = mic.copy(); mic2[b0:b1] -= echo[b0:b1]                      # B without its echo
     mic3 = mic.copy(); mic3[b0:b1] -= near[b0:b1]                      # B echo only (report-only leak)
-    return dict(far=to_i16(far), mic=to_i16(mic), mic2=to_i16(mic2[:b1]), mic3=to_i16(mic3[:b1]),
+    return dict(far=to_i16(far), mic=to_i16(mic), mic_nf=to_i16(mic_nf), nearn=to_i16(near + noise), mic2=to_i16(mic2[:b1]), mic3=to_i16(mic3[:b1]),
                 near=to_i16(near), far2=to_i16(far[:b1]))
 
 
@@ -275,8 +276,9 @@ def sec_idx(fs, a, b):
     return int(round(a * fs)), int(round(b * fs))
 
 
-def grid_metrics(S, o1, o2, o3, lat, fs):
+def grid_metrics(S, o1, o2, o3, o4, lat, fs):
     mic, near = S["mic"], S["near"]
+    mnf, outnf = S["mic_nf"], adv(o4, lat)                              # noise-free run (gated A1, A2, A4, A6, A7)
     out = adv(o1, lat)
     A, B, C, D, E = (sec_idx(fs, *SEG[k]) for k in "ABCDE")
     D = (D[0] + int(D_SKIP * fs), D[1])
@@ -286,7 +288,12 @@ def grid_metrics(S, o1, o2, o3, lat, fs):
     m["reconv"] = conv_time(mic, out, fs, 23, 29)
     m["erle_C"] = erle(mic, out, *C)
     m["erle_E36"] = erle(mic, out, *sec_idx(fs, 26, 29))
-    m["zim_B"] = zim(near[B[0]:B[1]], out[B[0]:B[1]], fs)
+    m["nf_erle_ss"] = erle(mnf, outnf, *sec_idx(fs, 4, 8))
+    m["nf_conv"] = conv_time(mnf, outnf, fs, 0, 8)
+    m["nf_reconv"] = conv_time(mnf, outnf, fs, 23, 29)
+    m["nf_erle_C"] = erle(mnf, outnf, *C)
+    m["nf_erle_E36"] = erle(mnf, outnf, *sec_idx(fs, 26, 29))
+    m["zim_B"] = zim(S["nearn"][B[0]:B[1]], out[B[0]:B[1]], fs)       # amendment 2: reference = near + mic noise (echo-free mic)
     o2a = adv(o2, lat)
     m["near_gain"] = 10 * np.log10((energy(o2a[B[0]:B[1]]) + 1.0) / (energy(near[B[0]:B[1]]) + 1.0))
     m["d_level"] = 10 * np.log10((energy(out[D[0]:D[1]]) + 1.0) / (energy(mic[D[0]:D[1]]) + 1.0))
@@ -332,6 +339,7 @@ def task_stage1(args):
         if kind in ("grid", "pc"):
             r["o2"] = run_lib(exe, lib, fs, S["far2"], S["mic2"], tmp + "b")
             r["o3"] = run_lib(exe, lib, fs, S["far2"], S["mic3"], tmp + "c")
+            r["o4"] = run_lib(exe, lib, fs, S["far"], S["mic_nf"], tmp + "d")
             r["lat"] = measure_latency(S["mic"], o1, fs)
         elif kind == "silent":     # far end silent: the whole stream is near-only, usable for the latency (fallback)
             r["lat"] = measure_latency(S["mic"], o1, fs, seg=(0, len(S["mic"]) / fs - 0.1))
@@ -352,7 +360,7 @@ def task_stage2(args):
         lat = lats[(li, fs)]
         o1 = S[f"o1_{li}"]
         if spec["kind"] in ("grid", "pc"):
-            m = grid_metrics(S, o1, S[f"o2_{li}"], S[f"o3_{li}"], lat, fs)
+            m = grid_metrics(S, o1, S[f"o2_{li}"], S[f"o3_{li}"], S[f"o4_{li}"], lat, fs)
         elif spec["kind"] == "div":
             m = div_metrics(S, o1, lat, fs, spec["stim"])
         else:
@@ -477,7 +485,7 @@ def main():
 
     # ---------------- per-instance CSV
     bn = ["oracle", "candidate"]
-    cols = ["id", "kind", "cell", "build", "lat", "erle_ss", "conv", "reconv", "erle_C", "erle_E36", "zim_B",
+    cols = ["id", "kind", "cell", "build", "lat", "nf_erle_ss", "nf_conv", "nf_reconv", "nf_erle_C", "nf_erle_E36", "erle_ss", "conv", "reconv", "erle_C", "erle_E36", "zim_B",
             "near_gain", "d_level", "zim_D", "erle_B_leak", "worst_window_db", "level_change_db"]
     with open(os.path.join(a.out, "instances.csv"), "w", newline="") as f:
         w = csv.writer(f)
@@ -500,14 +508,16 @@ def main():
         if sp["kind"] == "grid":
             byc.setdefault(sp["cell"], []).append((sp, rows))
     med = lambda xs: float(np.median(xs))
-    keys = ["erle_ss", "conv", "reconv", "near_gain", "erle_C", "erle_E36", "d_level", "erle_B_leak"]
+    keys = ["nf_erle_ss", "nf_conv", "nf_reconv", "near_gain", "nf_erle_C", "nf_erle_E36", "d_level", "erle_B_leak"]
+    rkeys = ["erle_ss", "conv", "reconv", "erle_C", "erle_E36"]
+    allk = keys + rkeys
     P("")
-    P("Per-cell medians (oracle / candidate). conv and reconv in s; near_gain, d_level in dB; zD = mean Zimtohrli D delta; zB = mean B delta")
+    P("GATED measures (noise-free run, amendment 2), per-cell medians (oracle / candidate). nf_conv and nf_reconv in s; near_gain, d_level in dB; zD = mean Zimtohrli D delta; zB = mean B delta (reference = near + mic noise)")
     P(f"{'cell':12s}" + "".join(f"{k:>16s}" for k in keys) + f"{'zB':>8s}{'zD':>8s}")
     cellstat = {}
     for cell, lst in byc.items():
         st = {}
-        for k in keys:
+        for k in allk:
             st[k] = [med([r[b][k] for _, r in [(s, {rr['build']: rr for rr in rows}) for s, rows in lst]]) for b in (0, 1)]
         zB = [r[1]["zim_B"] - r[0]["zim_B"] for r in [{rr["build"]: rr for rr in rows} for _, rows in lst]]
         zD = [r[1]["zim_D"] - r[0]["zim_D"] for r in [{rr["build"]: rr for rr in rows} for _, rows in lst]]
@@ -515,16 +525,21 @@ def main():
         cellstat[cell] = st
         P(f"{cell:12s}" + "".join(f"{fmt(st[k][0]):>8s}/{fmt(st[k][1]):<7s}" for k in keys)
           + f"{np.mean(zB):8.3f}{st['zD_mean']:8.3f}")
+    P("")
+    P("REPORT-ONLY measures (noisy -65 dBFS run), per-cell medians (oracle / candidate); not gated")
+    P(f"{'cell':12s}" + "".join(f"{k:>16s}" for k in rkeys))
+    for cell, st in cellstat.items():
+        P(f"{cell:12s}" + "".join(f"{fmt(st[k][0]):>8s}/{fmt(st[k][1]):<7s}" for k in rkeys))
     # pooled over the two echo levels, per rate and d (to compare with the architecture doc 4.9 table, which pooled them)
     P("")
-    P("Medians pooled over both echo levels per rate and d, oracle / candidate: steady ERLE, convergence s, reconvergence s, near-speech gain dB")
+    P("Medians pooled over both echo levels per rate and d, oracle / candidate: gated (noise-free) steady ERLE, convergence s, reconvergence s, near-speech gain dB; then report-only noisy steady ERLE, convergence s")
     pooled = {}
     for sp, rows in results:
         if sp["kind"] == "grid" and "coupling" not in sp:
             pooled.setdefault((sp["fs"], sp["d"]), []).append(rows)
     for (fs, d), lst in sorted(pooled.items()):
         g = lambda k, b: med([rows[b][k] for rows in lst])
-        P(f"  {fs // 1000:2d} kHz d {d:3d} ms (n={len(lst)}): " + "; ".join(f"{k} {fmt(g(k, 0))}/{fmt(g(k, 1))}" for k in ("erle_ss", "conv", "reconv", "near_gain")))
+        P(f"  {fs // 1000:2d} kHz d {d:3d} ms (n={len(lst)}): " + "; ".join(f"{k} {fmt(g(k, 0))}/{fmt(g(k, 1))}" for k in ("nf_erle_ss", "nf_conv", "nf_reconv", "near_gain", "erle_ss", "conv")))
     # ---------------- verdicts
     P("")
     P("Verdicts (per-cell failures listed; 'pass' needs every cell)")
@@ -535,9 +550,9 @@ def main():
         P(f"{name}: {V[name]}" + ("" if not fails else "  <- " + "; ".join(fails)))
 
     cs = cellstat
-    check("A1 steady ERLE", [c for c, s in cs.items() if not (s["erle_ss"][1] >= s["erle_ss"][0] - 3 and
-                                                              (s["erle_ss"][0] < 25 or s["erle_ss"][1] >= 25))])
-    check("A2 convergence", [c for c, s in cs.items() if not (s["conv"][1] != float("inf") and s["conv"][1] <= s["conv"][0] + 0.1)])
+    check("A1 steady ERLE (noise-free)", [c for c, s in cs.items() if not (s["nf_erle_ss"][1] >= s["nf_erle_ss"][0] - 3 and
+                                                              (s["nf_erle_ss"][0] < 25 or s["nf_erle_ss"][1] >= 25))])
+    check("A2 convergence (noise-free)", [c for c, s in cs.items() if not (s["nf_conv"][1] != float("inf") and s["nf_conv"][1] <= s["nf_conv"][0] + 0.1)])
     f3 = [c for c, s in cs.items() if not s["near_gain"][1] >= s["near_gain"][0] - 1.0]
     bsum = []
     for fs in (16000, 8000):
@@ -551,7 +566,7 @@ def main():
     check("A3 double talk", f3)
     for s_ in bsum:
         P("    zimtohrli B delta, pooled: " + s_)
-    check("A4 recovery (C ERLE)", [c for c, s in cs.items() if not s["erle_C"][1] >= s["erle_C"][0] - 3])
+    check("A4 recovery (C ERLE, noise-free)", [c for c, s in cs.items() if not s["nf_erle_C"][1] >= s["nf_erle_C"][0] - 3])
     sil = [(sp, rows) for sp, rows in results if sp["kind"] == "silent"]
     f5 = [c for c, s in cs.items() if not (abs(s["d_level"][1]) <= 0.5 and s["zD_mean"] >= -0.05)]
     for sp, rows in sil:
@@ -560,8 +575,8 @@ def main():
         if not abs(lc) <= 0.1:
             f5.append(sp["id"] + f" silent-far level {lc:+.3f} dB")
     check("A5 transparency", f5)
-    check("A6 path change", [c for c, s in cs.items() if not (s["reconv"][1] <= 1.0 and s["erle_E36"][1] >= s["erle_E36"][0] - 3)])
-    check("A7 delay reach", [c for c, s in cs.items() if s["erle_ss"][0] >= 15 and s["erle_ss"][1] < 15])
+    check("A6 path change (noise-free)", [c for c, s in cs.items() if not (s["nf_reconv"][1] <= 1.0 and s["nf_erle_E36"][1] >= s["nf_erle_E36"][0] - 3)])
+    check("A7 delay reach (noise-free)", [c for c, s in cs.items() if s["nf_erle_ss"][0] >= 15 and s["nf_erle_ss"][1] < 15])
     f8 = []
     for sp, rows in results:
         if sp["kind"] == "div":
@@ -579,12 +594,12 @@ def main():
     P("A9: not evaluated (harness measures latency only; see latency block above)")
     P("A10: not evaluated")
     P("")
-    P("Report-only: path-change streams (16 kHz, medians over 4): reconv s oracle/cand, E 3-6 s ERLE oracle/cand, steady ERLE oracle/cand")
+    P("Path-change streams (16 kHz, medians over 4), nf_ = noise-free (gated measure), others noisy run (report-only): reconv s oracle/cand, E 3-6 s ERLE, steady ERLE")
     for nm in ("pc100to40", "pc20to100"):
         rr = [rows for sp, rows in results if sp["kind"] == "pc" and sp["cell"] == nm]
         if rr:
             g = lambda k, b: med([r[b][k] for r in [{x["build"]: x for x in rows} for rows in rr]])
-            P(f"  {nm}: " + ", ".join(f"{k} {fmt(g(k, 0))}/{fmt(g(k, 1))}" for k in ("reconv", "erle_E36", "erle_ss")))
+            P(f"  {nm}: " + ", ".join(f"{k} {fmt(g(k, 0))}/{fmt(g(k, 1))}" for k in ("nf_reconv", "nf_erle_E36", "nf_erle_ss", "reconv", "erle_E36", "erle_ss")))
     open(os.path.join(a.out, "summary.txt"), "w").write("\n".join(L) + "\n")
     print("\n".join(L))
     if not a.keep:

@@ -299,6 +299,22 @@ the text above, not in the libraries, and are fixed here. Every variant is score
 `scripts/aec_driver.c` SHA-256 `4b4630d98b80b284fdf0d9b961cfd80307a0ffced97d4fcb05bf683739fc8416`, host libraries from `scripts/build_host_libs.sh`
 (stub fixed in the same commit). The oracle against itself is identical on all 164 streams, with every criterion passing; a full run takes about 20 s on 16 cores.
 
+**Amendment 2 (2026-12-03, maintainer decision after V3 and the noise diagnostic of §6; before any V4 exists).** The noise diagnostic showed
+that at 16 kHz the A1 gap of V3 is the oracle muting the microphone noise (it writes exact zeros while the far end is active; its
+comfort noise is disabled), not echo. Once the noise is negligible, V3 equals the oracle's steady ERLE there. ERLE on a noisy microphone signal
+measures noise removal as much as echo removal, so:
+1. A1, A2, A4, A6 and A7 are measured on a **noise-free run** of each stream: far, echo path and near speech identical, microphone noise
+   set to zero. The 1 LSB^2 floor of amendment 1 stays (about 59 dB of headroom at the grid's echo level).
+2. A3 is measured on the noisy (-65 dBFS) run as before, but the Zimtohrli **reference is the echo-free microphone signal** (near speech
+   plus microphone noise over B), which is what an ideal canceller outputs, instead of the clean near speech. The near-speech gain clause is
+   unchanged.
+3. A5 and A8 are unchanged. The steady ERLE, C ERLE and convergence of the noisy run are still reported, report-only.
+4. Harness change, so (per the harness rule above) the oracle against itself, row 0 and V1-V3 are re-scored under the amended harness,
+   and their new hash replaces the old one before V4 is scored. The table of §6 keeps the old rows and adds the re-scored ones.
+5. H-A2 and H-A3 (real recordings, no noise-free version exists) are not changed now. They stay ERLE against the oracle. The known
+   effect is recorded here: an AEC that leaves background noise in place reads lower ERLE than the oracle's muting even when no echo
+   remains. Before H3 or H4 is scored, the report states the noise level of the far-end single-talk clips so that this can be judged.
+
 **After a pass.** (1) The chosen build is scored once on the TCD test half (FG far / ML near and the reverse, same grid and seeds
 offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
 result may change a constant. A failure is reported, and a fix needs fresh held-out data.

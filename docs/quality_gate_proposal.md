@@ -188,6 +188,38 @@ below −0.30 (worst −0.47 at 16 kHz, −1.00 at 8 kHz). The deficit grows wit
 15 dB −0.11). Report-only: 32 kHz −0.021, 48 kHz −0.004 (car +0.20 / +0.23). This contradicts the TCD development half (+0.03), which
 was used to choose among about ten builds and is now known to flatter the candidate. Diagnosis in progress (§4.6 rule).
 
+**NS quality fix attempt on D1 (2026-12-03, oracle `475278e`, policy 1 unless noted, lag 96/48 on every file; at most six D1-scored builds).**
+Each row is one build scored on all 400 clips. B1 = noise types whose bootstrap lower bound is below -0.05 (16 / 8 kHz); B3 column =
+worst file (files at or below -0.30). TCD = development half (34 files, regression check only). PESQ (wb at 16 kHz, nb at 8 kHz) and
+DNSMOS P.835 SIG, BAK, OVRL are candidate minus oracle on D1, report-only and not used to choose builds. Cells are 16 kHz / 8 kHz.
+
+| Build | D1 overall delta (B2) | B1 fails | B3 worst (n <= -0.30) | D1 pol 2 overall | TCD dev pol 1 | PESQ | DNSMOS OVRL | SIG | BAK |
+|---|---|---|---|---|---|---|---|---|---|
+| HEAD e3c3da6 (reproduction of the first D1 scoring, not counted) | -0.0707 / -0.0702 | 9 / 8 of 10 | -0.472 (14) / -1.001 (16) | -0.0781 / -0.0640 | +0.0308 / +0.0255 | -0.157 / -0.159 | -0.056 / -0.043 | -0.094 / -0.068 | -0.081 / -0.079 |
+| A: fall_ref = sp (`20055b5`) | -0.0583 / -0.0568 | 9 / 9 of 10 | -0.492 (9) / -0.932 (12) | -0.0724 / -0.0624 | +0.0506 / +0.0478 | -0.113 / -0.148 | -0.050 / -0.045 | -0.099 / -0.086 | -0.064 / -0.065 |
+| B: gain smoothing, up 0.6 / down 0.3 | -0.0885 / -0.0898 | 9 / 9 of 10 | -0.516 (18) / -0.906 (27) | -0.1019 / -0.1049 | +0.0651 / +0.0498 | -0.131 / -0.168 | -0.064 / -0.057 | -0.105 / -0.089 | -0.096 / -0.100 |
+| B2: gain smoothing, up 0.5 / down 0.8 | -0.0811 / -0.0798 | 9 / 9 of 10 | -0.515 (16) / -0.912 (24) | -0.0979 / -0.0923 | +0.0664 / +0.0479 | -0.128 / -0.162 | -0.057 / -0.046 | -0.104 / -0.081 | -0.079 / -0.077 |
+| C: per-bin presence lift | -0.0580 / -0.0563 | 9 / 9 of 10 | -0.490 (8) / -0.932 (12) | -0.0718 / -0.0617 | +0.0509 / +0.0481 | -0.112 / -0.147 | -0.049 / -0.045 | -0.098 / -0.086 | -0.062 / -0.065 |
+| D: A + absence cap 0.85 (kept) | -0.0555 / -0.0542 | 9 / 9 of 10 | -0.500 (8) / -0.926 (14) | -0.0688 / -0.0630 | +0.0502 / +0.0507 | -0.112 / -0.148 | -0.050 / -0.043 | -0.103 / -0.086 | -0.059 / -0.060 |
+| E: D + policy-1 floor 0.200 | -0.0523 / -0.0547 | 8 / 9 of 10 | -0.497 (10) / -0.928 (14) | -0.0688 / -0.0630 | +0.0349 / +0.0493 | -0.115 / -0.153 | -0.045 / -0.042 | -0.108 / -0.097 | -0.032 / -0.034 |
+
+Result: the candidate still FAILS B1, B2 and B3 at both rates after six builds (cap reached; best build D, overall -0.056 / -0.054,
+only car passes B1, 8 and 14 files below -0.30). Findings: (1) the `fall_ref` fix (A) is the only change that helps clearly
+(+0.012 / +0.013) and also raises PESQ (+0.044) and OVRL. (2) Time smoothing of the final gain, the diagnosis's main suggestion,
+makes D1 worse in both forms tried (B, B2: -0.03 to -0.02) and lowers PESQ and DNSMOS, while it raises the TCD half: the TCD half
+rewards smoothing and D1 does not. (3) Lifting presence per bin (C) changes D1 by +0.0003. (4) A higher absence-prior cap (D) gives
++0.003; a deeper floor (E) +0.003 at 16 kHz and nothing at 8 kHz, with TCD 16 kHz down 0.015. (5) No build raises Zimtohrli while
+lowering both PESQ and OVRL relative to HEAD (flag check: none). (6) The 20-30 percent of the gap the diagnosis attributed to jitter
+and high-SNR under-suppression is not recoverable by these local changes; a different structure (see the oracle's behaviour in
+pauses and in active frames separately) is needed. Guard tests added (`tests/unit_tests.c`, `ns_test_state` hook, `make test` builds
+with `-DNS_TEST_HOOKS`): onset loss (0.04 dB, bound 3) and recovery after a 20 dB noise drop (+2.4 dB, bound 6) hold; the gain-jitter
+guard (2.0-2.3 dB, bound 2.0) and the LF-bias guard (-3.7 dB, bound -3) fail on HEAD and still fail on D, so they print OPEN and
+fail only with `NS_GUARD_STRICT=1`. The jitter stimulus (level random walk) does not reproduce the 4-5 dB jitter of real pauses: in
+stationary synthetic noise the gain is pinned at the floor, so that guard cannot discriminate the smoothing builds; it needs a real
+noise recording. Footprint of D (MIPS, stripped, `make`): `.text` 35184 B (oracle 74406), `.data + .bss` 176 B (oracle 332), NS heap
+7756 B (oracle 27156), NS process stack 3576 B (oracle 5224): F1-F4 hold. P2: NS oracle/candidate 2.28 (16 kHz), 2.33 (8 kHz), pass.
+Unit tests pass on host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

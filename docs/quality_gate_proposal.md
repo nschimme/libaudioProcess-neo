@@ -265,6 +265,40 @@ cells, of the steady-ERLE delta vs the oracle; ties go to fewer cycles. If none 
 failing criteria, `src/aec.c` keeps its best passing state or the baseline, and the sealed sets stay sealed unless the maintainer
 accepts named deviations.
 
+**Amendment 1 (2026-12-03, after the harness self-check and row 0, before any variant is scored).** Row 0 under the first build of the
+harness missed the §4.9 reproduction check by 6-14 dB in every row (candidate lower; oracle 4-15 dB higher). Two causes are gaps in
+the text above, not in the libraries, and are fixed here. Every variant is scored under the amended harness only.
+1. *Levels.* The text gave the echo level against the near speech but no far level, so the echo-to-far coupling was free (the first
+   build used far -25 dBFS, echo 0 and +6 dB against a near level of -31 dBFS, i.e. coupling -6 and 0 dB). The §4.9 rule fixed the
+   coupling at -6 dB, and that is restored: far active level -25 dBFS, echo = far through the path at -6 dB coupling (active level
+   of the echo 6 dB below the far's), near speech scaled to 0 or 6 dB below the echo. Echo tail energy -10 dB relative to the direct
+   tap (unstated before; the first build's choice is kept).
+2. *Coupling cells (added, gated).* A camera's loudspeaker can couple to its microphone at or above unity gain. With coupling 0 dB the
+   baseline already falls to 4-15 dB steady ERLE, while the oracle holds 52-61. Four cells are added and gated under A1, A4 and A7:
+   d = 60 ms, echo +6 dB against the near speech, coupling 0 and +6 dB, at 16 and 8 kHz, 8 instances each. They count as grid cells
+   for every criterion except A3. Cause on the baseline, from the code: the double-talk detector treats "smoothed near power > 2 x far
+   power" as double talk, so an echo path with gain above about +3 dB freezes adaptation (architecture doc §4.6).
+3. *ERLE floor.* The oracle writes exact digital zeros once it has converged (its comfort noise is commented out in
+   `aec_core.c`), so its ERLE is infinite. The output energy in every ERLE window is floored at 1 LSB^2 per sample, i.e. the
+   quantisation floor of an ideal int16 output. The same floor applies to H-A2 and H-A3. The oracle's ERLE on this harness is
+   therefore 55-65 dB, not §4.9's 46-57 (a lost harness with an unknown floor), and A1 asks the candidate to suppress far-only echo to
+   within 3 dB of that.
+4. *Segment D.* The measures of segment D start 0.5 s into it, because the echo tail of C is still in the microphone signal at its
+   start. Without the skip the oracle failed its own A5 (8 kHz, 180 ms, echo +6 dB).
+5. *Reproduction check.* §4.9's harness is lost and its levels and floor are unknown, so its numbers cannot be reproduced to 3 dB.
+   The check is replaced by two others. First, the oracle against itself gives zero deltas. Second, the baseline at echo 0 dB, the
+   level closest to §4.9's description, reads 41 dB at 16 kHz against §4.9's 38-40. The first build's row 0 (scratchpad
+   `aec/out/row0`) is superseded and not reported.
+6. *Spec choices the harness makes where the text is silent* (recorded so they cannot move): TCD reference files are split at pauses of
+   at least 0.5 s and trimmed to 100 ms margins before concatenation; segment E's delay is round(1.2 d); ERLE windows are
+   non-overlapping 250 ms; convergence time is the start of the last run of windows at or above 15 dB; near-speech gain uses a
+   second run with B's echo removed; the report-only echo leak uses a third run with B's near speech removed; divergence streams are
+   12 s at -25 dBFS with echo 0.5 x far, and their windows are 500 ms.
+
+**Harness frozen (2026-12-03, before variant 1):** `scripts/aec_harness.py` SHA-256 `5fa88ad4ba11c19d8b5b0c21621eabb894866b8257ba4bea3498ee18ed0fb496`,
+`scripts/aec_driver.c` SHA-256 `4b4630d98b80b284fdf0d9b961cfd80307a0ffced97d4fcb05bf683739fc8416`, host libraries from `scripts/build_host_libs.sh`
+(stub fixed in the same commit). The oracle against itself is identical on all 164 streams, with every criterion passing; a full run takes about 20 s on 16 cores.
+
 **After a pass.** (1) The chosen build is scored once on the TCD test half (FG far / ML near and the reverse, same grid and seeds
 offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
 result may change a constant. A failure is reported, and a fix needs fresh held-out data.
@@ -385,6 +419,13 @@ Result per criterion (best variants V7, V9, V10; the others fail the same ones o
 
 Findings. (1) An unbiased SPP noise estimate is almost the same estimate as G3's under the noises that matter here: a trace of V1 on D2 against a centred 1 s mean of the true noise gives a median silence-frame error of -10.8 dB for V1 and -10.3 dB for G3 (impulsive classes Munching, Typing, ShuttingDoor sit 15-20 dB below their own mean power because a presence-based tracker treats the bursts as speech), and +0 to -2.5 dB for the stationary classes in both. The +0.08 of the true-noise experiment of the diagnosis needs the burst power, which no causal presence-based tracker credits to the noise; so the whole of the round-3 gain on D1 (+0.016) comes from other effects (a less low-biased level in stationary noise, the slower smoothing, presence from the posterior) and does not reach D2. (2) The stuck-bin guard of the paper fails on dynamic range: with the posterior capped at 0.99 the update adds 0.002 Y2 per frame, so a bin whose speech peak is 60 dB above the noise gains 45 dB of noise estimate in 0.5 s (TCD C_04_NOISE_FA at 16 kHz: noise 34 dB at 1.0 s, 80 dB at 2.1 s) and the utterance is then suppressed as noise. Bounding the update input (V4 against V2) is worth +0.005 on D1 and +0.014 on D2 at 16 kHz; applying the bound only while the guard is active (V10) keeps the stationary-noise estimate unbiased and the policy-3 depth within 0.3 dB of G3 at 16 kHz (21.4 against 21.7 dB; 20.8 against 21.7 at 8 kHz). (3) Slower smoothing helps up to 0.9 (V7 against V4 +0.003 / +0.004 on D1 and D2 at 16 kHz) and not beyond (0.95, V8); xi_opt 15 dB is the best of 10, 15 and 20 dB on D2 (V5 and V6 are worse by 0.012-0.014). (4) The posterior from the SPP as presence prior (V2 against V1) is worth +0.006 / +0.005 on D1 and nothing on D2, and it is the likely cause of the steady-noise gain jitter of 2.84 dB in V10 against 1.72 dB in G3 (inferred: V1, which keeps the MCRA prior, is the only variant that stays within the guard; the other builds stopped at earlier assertions or were not run): the likelihood-ratio posterior with a fixed 15 dB prior SNR flips bins between present and absent more often than the 0.8-smoothed MCRA indicator. (5) Babble B1 fails in every variant: speech-like noise is exactly what a presence-probability tracker cannot separate from speech, and the unbiased level raises the speech distortion the G3 tracker avoided by sitting low. (6) The D2 verdict at 8 kHz is within noise of zero (interval -0.03 to +0.01) and at 16 kHz the mean is carried by one start-up file; neither the 16 kHz +0.001 of V7 and V9 nor the -0.007 / -0.010 at 8 kHz would be reproduced with a different draw, and neither is claimed. A round that passes needs a structural change of the start-up (a ramp that depends on a presence detector, diagnosis candidate A2) or of the gain jitter, and a fresh D2.
 Decision: no variant passes R1, R2 and R4; **G3 stays v1, `src/ns.c` is unchanged, no held-out data were touched.** Defects found in the candidates (not in shipped code) are in the architecture document section 4.6, item 13.
+
+**AEC round (rule §3h with amendment 1; oracle `475278e`; harness frozen as in §3h; development speakers FA and MK only; 0 of 12 variants used).**
+Steady ERLE medians (segment A, 4-8 s, 8 instances per cell), oracle / candidate, dB. Coupling cells are d = 60 ms, echo +6 dB against the near speech.
+
+| Build | 16k d20 | 16k d60 | 16k d100 | 8k d20 | 8k d60 | 8k d100 | 8k d180 | 16k c0 / c+6 | 8k c0 / c+6 | Verdicts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Row 0: baseline `fd1d2bf` (not counted) | 58.2 / 41.0 | 58.2 / 41.2 | 58.1 / 40.9 | 57.0 / 33.0 | 56.7 / 30.6 | 57.8 / 31.3 | 57.4 / 30.0 | 64.2 / 29.1, 70.2 / 3.4 | 54.6 / 8.8, 51.5 / 0.9 | A1, A2, A4, A6 fail in all 18 cells; A3 fails (pooled Zimtohrli lower bounds 16k e6 -0.145, 8k e0 -0.109, 8k e6 -0.134; near-gain clause passes); A5 passes; A7 fails in the three high-coupling cells; A8 fails 7 of 8 divergence stimuli; latency 160 / 80 samples (oracle 112) |
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

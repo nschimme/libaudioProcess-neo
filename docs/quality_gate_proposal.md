@@ -394,3 +394,15 @@ H1 and H2 policy 2, 16 kHz, SIG / OVRL delta: H1 -0.0006 / -0.0224; V2 +0.0170 /
 Wall time on 12 processes (the machine was shared and at load 25-30): H5 915 s (6592 jobs), H1 1203 s (1792 jobs), H2 4647 s (7996 jobs); D1 validation 532 s (3200 jobs).
 Each file and rate was processed once per policy; nothing was re-run, and no setting was changed after the sealed results were read. No pipeline defect was found: the validation reproduces section 6 exactly and the oracle scores are bit-identical to the earlier D1 oracle scores. Two things the reader should know: (1) B3 is a single-file rule and fails on 1-2 of 824 files at each rate
 by 0.006-0.12 below the line (-0.306 to -0.421 against -0.30); (2) on D1 the B1 lower bounds were only 0.003-0.005 above the line, but on H5 every B1 lower bound is above +0.02, so the weak spot of G3 on this held-out set is the tail (B3), not the mean.
+
+### 9f. Decision (2026-12-03)
+G3 fails H-N1 under the rule as written (B3: 1-2 of 824 files per rate, -0.306 to -0.421 against -0.30). The maintainer accepted this as a recorded
+deviation ("accept the deviation", 2026-12-03), and G3 ships as the v1 NS. Basis: every B1 SNR-group lower bound on H5 is above +0.02, the H5 overall
+lower bound is above 0 at all four rates, and H-N2 passes. G3 is **not** called improved at 16 kHz (H-N3 fails there). The v1 claim is: non-inferior;
+better on Zimtohrli and ViSQOL; slightly worse on DNSMOS OVRL/BAK and wideband PESQ. B3 itself is unchanged; a share-based B3 (at most 0.5 % of files
+below -0.30, none below -0.50) is proposed for later candidates but not adopted.
+Open weaknesses for the next round. Study them on development data only, because H1, H2 and H5 are spent for NS:
+(1) the tail (the B3 files);
+(2) DEMAND "living" noise, the only H5 noise with a negative interval (-0.019 [-0.029,-0.008] at 48 kHz), and a noise type absent from D1;
+(3) lower background attenuation than the oracle (DNSMOS BAK -0.05 to -0.09 on real recordings).
+A next NS candidate needs fresh held-out data.

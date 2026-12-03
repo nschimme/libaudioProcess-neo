@@ -366,7 +366,7 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 
 	st->frame_p_prev = frame_p;
 
-	float gain[NS_MAX_BINS];
+	float gain[NS_MAX_BINS] = {0};
 	for (int k = 0; k < num_bins; k++) {
 		float p_noise = st->noise_power[k];
 		float gamma = st->smooth_power[k] / (p_noise > NS_NOISE_FLOOR ? p_noise : NS_NOISE_FLOOR);

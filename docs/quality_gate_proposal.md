@@ -34,6 +34,16 @@ catastrophic rows) and not tuned to the current build. Where the current build m
   SNRs are the strings 10, 20, 30 and 40, not 0, 6 and 12, which is why the current battery selects none); echo clips scored at the
   NS stage and through the chain (no AEC runs in these rows, so they are not labelled AEC).
 
+## 2a. Development set for the quality rule (amended 2026-12-03, after the first interval scoring of §6; rule unchanged)
+The TCD development half (7-9 files per noise type) is too small for the B1 interval, so B1 and B2 are judged on a larger development
+set; the thresholds of §3 are not changed. **D1:** the VoiceBank+DEMAND *training* set (Edinburgh DataShare 10283/2791,
+`noisy_trainset_28spk_wav.zip` + `clean_trainset_28spk_wav.zip`, 48 kHz, CC BY 4.0). Its speakers and its ten noise conditions are
+disjoint from the test set H5 (§3e), which stays sealed. A fixed subset is scored: 40 clips per noise condition, drawn with numpy
+`default_rng(20261203)` stratified over the four SNRs (10 per SNR where available), 400 clips in all; the list is written to the
+repository before the first scoring. B1 groups by noise condition; B2 and B3 apply over the subset. Rates: 16 and 8 kHz gated;
+32 and 48 kHz report-only on D1 (they are gated on H5). D1 may be used to choose constants, so it is development data, not evidence
+of improvement. The TCD development half stays as a second report; B3 still applies to it.
+
 ## 3. Blocking rule (all must hold)
 | # | Criterion |
 |---|---|

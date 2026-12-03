@@ -464,6 +464,18 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 	}
 }
 
+#ifdef NS_TEST_HOOKS
+/* Test-only view of the tracker (unit tests build with -DNS_TEST_HOOKS; never in the library). */
+int ns_test_state(void *ns, const float **noise, const float **smooth, const float **gain)
+{
+	struct modern_ns_state *st = (struct modern_ns_state *)ns;
+	*noise = st->noise_power;
+	*smooth = st->smooth_power;
+	*gain = st->prev_gain;
+	return st->num_bins;
+}
+#endif
+
 int audio_process_ns_free(void *ns)
 {
 	if (!ns)

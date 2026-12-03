@@ -181,6 +181,13 @@ FA and FG; the FG four belong to the spent test half, so the default set is the 
 clips: same verdicts except babble at 16 kHz, which passes B1 at −0.041). Policy 2 (report-only): 16 kHz overall −0.007, worst
 −0.496 (C_12_NOISE_MK); 8 kHz +0.035, worst −0.262.
 
+**First D1 scoring (2026-12-03, candidate `e98aed6`, 400 VoiceBank+DEMAND training clips, subset `7bfcc5b`, lag 96/48 on every file):
+the candidate FAILS B1, B2 and B3 at both gated rates.** Policy 1, overall delta: 16 kHz −0.071 [−0.082, −0.059], 8 kHz −0.070
+[−0.085, −0.056]; only car is better than the oracle (+0.12 / +0.11); station and traffic are worst (about −0.15); 14 and 16 files
+below −0.30 (worst −0.47 at 16 kHz, −1.00 at 8 kHz). The deficit grows with SNR (16 kHz: 0 dB −0.02, 5 dB −0.05, 10 dB −0.09,
+15 dB −0.11). Report-only: 32 kHz −0.021, 48 kHz −0.004 (car +0.20 / +0.23). This contradicts the TCD development half (+0.03), which
+was used to choose among about ten builds and is now known to flatter the candidate. Diagnosis in progress (§4.6 rule).
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

@@ -92,8 +92,37 @@ processing step are run once per release candidate under `qemu-mipsel -cpu XBurs
 host run is reported. A unit-test failure there blocks.
 
 ## 3d. Combined decision
-A build passes only if the quality rule (§3), the footprint rule (§3a) and the performance rule (§3b) all hold against the same
+A build passes only if the quality rule (§3, and §3e when it is run), the footprint rule (§3a) and the performance rule (§3b) all hold against the same
 oracle. Each axis is reported separately; no axis offsets another.
+
+## 3e. Public held-out sets (written 2026-12-03, before any of these files was downloaded or scored)
+None of these sets has been used by this project, so all are sealed. They are scored only in the `holdout` CI job, which runs on
+manual dispatch (`workflow_dispatch`, input `score_holdout`), once per release candidate; constants are never chosen on them. Processing
+runs on host builds of both libraries (§3c covers MIPS numerics). Data is downloaded by URL, checked against a SHA-256 pinned in the
+repository, reduced to 16 kHz mono int16 and cached by GitHub Actions; no audio is committed to the repository.
+
+| Set | Source | Size | Use |
+|---|---|---|---|
+| H1 | DNS Challenge 2020/2021 dev test set (`dns3public` `datasets.dev_testset.tar.bz2`, CC BY 4.0) | 167 MB | NS, synthetic clips with clean references |
+| H2 | DNS Challenge V2+V3 combined blind set (`V2_V3_Challenge_Combined_Blindset.zip`, CC BY 4.0) | 778 MB | NS, blind noisy clips, no references |
+| H3 | AEC Challenge Interspeech 2021 blind set (`blind_test_set_interspeech2021.zip`, 16 kHz, real devices) | 894 MB | AEC: far-end single talk, near-end single talk, double talk |
+
+Metrics: Zimtohrli as in §1 where a clean reference exists (H1); DNSMOS P.835 (`sig_bak_ovr.onnx`, onnxruntime, 16 kHz) for SIG, BAK
+and OVRL where it does not (H2, and H1 report-only); AECMOS (`AECMOS_local`, scored portion as its README defines) for echo and
+other degradation on H3, and ERLE on the scored portion of far-end single talk. Every delta is candidate − oracle per file, at NS
+policy 1, with the paired bootstrap 95% interval of §3 B1.
+
+| # | Criterion |
+|---|---|
+| H-N1 | H1 synthetic clips, 16 kHz and 8 kHz: B1 and B3 of §3, grouped by SNR band (0-10, 10-20, 20+ dB) in place of noise type if the metadata gives the SNR, otherwise over all clips; H1's real recordings (no reference) are scored like H2 |
+| H-N2 | H2, 16 kHz: lower bound of the OVRL delta ≥ −0.05 and of the SIG delta ≥ −0.05 (speech kept), for each subset (V2, V3, emotional, mouse-click) |
+| H-N3 | "Improved" claim for NS: overall lower bound > 0 on H1 Zimtohrli and on H2 OVRL |
+| H-A1 | H3: per scenario, lower bound of the AECMOS echo-DMOS delta ≥ −0.05 (far-end single talk, double talk) and of the other-DMOS delta ≥ −0.05 (near-end single talk, double talk) |
+| H-A2 | H3, far-end single talk: median ERLE no more than 3 dB below the oracle's |
+H3 is not scored until the AEC development rule (architecture doc §4.9) passes or its deviations are accepted, as for the TCD
+test half. 8 kHz rows on DNSMOS and AECMOS (output upsampled to 16 kHz) are report-only: both models expect 16 kHz wideband speech.
+Licence note: the DNS data keeps its sources' terms (DEMAND is CC BY-SA 3.0); the project only downloads it in CI and redistributes
+nothing.
 
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
@@ -116,10 +145,12 @@ development figures are optimistic because that half was used to choose among ab
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for
-unprocessed degradations, so neither metric is validated on noise-suppression artifacts. Real recordings from a camera (quiet
-indoor, TV or conversation, road, with far-end speech) are the next held-out set; the NS and AGC test halves are spent, so until those
-recordings exist no new "improved" claim (B2) can be made. A short blind listening test (about 10 clips at policy 1: oracle, candidate,
-raw) per release candidate is the tie-breaker where the metric and listeners might disagree.
+unprocessed degradations, so neither metric is validated on noise-suppression artifacts. The NS and AGC TCD-VoIP test halves are spent; the public held-out sets of §3e
+replace them for new "improved" claims. Camera recordings (quiet indoor, TV or conversation, road, with far-end speech) are a later,
+report-only check of the device itself (microphone, enclosure, codec gain, speaker-to-mic coupling). A short blind listening test
+(about 10 clips at policy 1: oracle, candidate, raw) per release candidate is the tie-breaker where the metrics might disagree with
+listeners. No per-clip human ratings of the public blind sets were found (only aggregate results in the challenge papers), so DNSMOS
+and AECMOS are not validated against listeners on these clips either.
 
 ## 8. First footprint measurement (2026-12-03, candidate `1246fdb` vs oracle `475278e`, MIPS, each tree's own Makefile, stripped)
 Measured before any change, against the §3a rule as written above. Scripts: malloc interposer and painted-stack driver

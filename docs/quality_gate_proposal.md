@@ -49,7 +49,8 @@ of improvement. The TCD development half stays as a second report; B3 still appl
 |---|---|
 | B1 | Per noise type: the lower bound of the paired bootstrap 95% interval of the mean Zimtohrli delta vs the oracle ≥ −0.05 at policy 1, at 16 kHz and at 8 kHz (10 000 resamples over files, fixed seed) |
 | B2 | Overall mean delta ≥ 0 at policy 1 at both rates. An "improved" claim additionally needs the overall interval's lower bound > 0 on data not used to choose the build; otherwise the result is reported as "equivalent" |
-| B3 | No single file below −0.30 |
+| B3 | No single file below −0.30. **Amended 2026-12-03** (approved by the maintainer after G3's held-out scoring, before any later build was scored; applies from the next candidate on, never retroactively to G3): at most 0.5 % of the files of a set (rounded down; with fewer than 200 files, none) below −0.30, and no file below −0.50. Reason: a one-file rule tightens as the set grows (D1 400 files, H5 824), and Zimtohrli is unstable where the clean reference is digital silence (§7) |
+| B12 | Silence-cliff list (added 2026-12-03, report-only): for every file below −0.30, the report states whether a ±1.5 dB level change of the oracle output in the first or last 0.25 s (10 ms tapered edges) moves the oracle's own score by more than 0.1. Flagged files still count toward B3; the flag explains, it does not excuse |
 | B4 | Clean-speech transparency: mean delta vs the oracle ≥ −0.05 |
 | B5 | Noise-reduction floor: per type, pause-frame attenuation no more than 3 dB below the oracle's, so a pass-through cannot pass |
 | B6 | NS delay no greater than the oracle's (96 samples at 16 kHz, 48 at 8 kHz), measured by cross-correlation |
@@ -147,6 +148,34 @@ from DEMAND; this project never tuned on DEMAND, so the set is unused here. Lice
 nothing.
 
 **Spent sets (added 2026-12-03, after the scoring of section 9):** H1, H2 and H5 are SPENT for release candidate G3 (`5f54018`): each was scored once, results in section 9. They stay SEALED against changing any constant: a later candidate that was tuned after reading section 9 can no longer use them as independent evidence. H3 and H4 are still sealed and unprocessed.
+
+## 3f. Round 3 development rule (NS noise estimator; written 2026-12-03 before any round-3 build exists)
+Round 3 replaces the noise tracker of G3 (`5f54018`) with a speech-presence-probability-based noise estimator (Gerkmann and Hendriks 2012, "unbiased MMSE-based
+noise power estimation with low complexity and low tracking delay") or a close variant. Diagnosis (scratchpad weak/REPORT.md): with the true noise power injected,
+G3 gains about +0.09 on D1; the present tracker sits 8-13 dB low under fluctuating noise and lets noise peaks through as speech.
+Development data: D1 (§2a), the TCD development half, and D2, 80 VoiceBank training clips mixed with MS-SNSD Freesound noise (eight non-stationary
+domestic classes, 2.5-17.5 dB, made during the diagnosis; seed and hashes in the diagnosis report). A round-3 build passes when all hold, at policy 1, 16 and 8 kHz:
+| # | Criterion |
+|---|---|
+| R1 | B1-B11 of §3 (with amended B3) on D1 vs the oracle |
+| R2 | D2: overall mean Zimtohrli delta vs the oracle ≥ 0 and its lower bound ≥ −0.05 |
+| R3 | Overall mean Zimtohrli delta vs G3 ≥ 0 on D1 and on D2 (a replacement for v1 must not be worse than v1) |
+| R4 | The LF tracker-bias unit-test guard passes strictly (`NS_GUARD_STRICT=1`); every other unit test passes |
+| R5 | §3a footprint and §3b P1 still pass vs the oracle (howvec cycles under `-cpu XBurstR2`) |
+Budget: at most 10 build variants scored on development data, each one counted and listed in §6. Choice: of the variants that pass, the highest D1 16 kHz overall
+delta vs the oracle. If none passes, G3 stays v1 and round 3 is reported as negative. DNSMOS BAK on D2 is reported (the target weakness), not gated.
+
+## 3g. Fresh held-out sets for round 3 (rules written 2026-12-03, before the sets are chosen, downloaded or scored)
+H1, H2 and H5 are spent for NS (§9). Two new sets are sealed before round-3 work starts, and the chosen round-3 build is scored on them once, against the oracle and against G3:
+- **H6** (referenced): a public set with clean references, noise not from DEMAND, speakers not from VCTK/VoiceBank, at least 500 clips, 48 kHz preferred (else 16 kHz),
+  licence allowing evaluation. Grouped by its own SNR bins (four bins if it gives none).
+- **H7** (real recordings, no references): a public DNS Challenge blind set not used as H1 or H2 (e.g. ICASSP 2022), scored by DNSMOS P.835.
+| # | Criterion |
+|---|---|
+| H-N4 | H6, Zimtohrli, at every rate the set supports: B1 per SNR bin and amended B3, vs the oracle |
+| H-N5 | H7 per subset, 16 kHz: lower bounds of the OVRL and SIG deltas vs the oracle ≥ −0.05 |
+| H-N6 | Replaces v1 only if, in addition, the overall mean delta vs G3 is ≥ 0 on H6 (Zimtohrli, 16 kHz) and on H7 (OVRL) |
+| H-N7 | "Improved" vs the oracle at a rate: H6 overall lower bound > 0 and, at 16 kHz, H7 pooled OVRL lower bound > 0 |
 
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,

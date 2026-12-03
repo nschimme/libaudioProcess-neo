@@ -81,6 +81,11 @@ number, once per release candidate: an on-device run on a T31 or T23 (`clock_get
 estimate so the weighting's error is known. The fork builds in about 35 s; the unit tests pass under `-cpu XBurstR2` (16 test functions; the suite's banner says 11, a
 cosmetic defect).
 
+**Deviation recorded at first scoring.** Stock `libhowvec.so` reports only the top 50 opcodes (the limit is hard-coded, no plugin
+argument) and its report loop also drops the last entry, so it covers a small part of the roughly 10,900 distinct opcodes a run
+executes. A copy with the limit raised and the loop fixed (two lines) was used for every number in §8b. Its total matched `libinsn`
+to within about 5e-7 (oracle +680, candidate +685 of about 1e9 on AEC 16 kHz, N = 1000). Weights and thresholds are unchanged.
+
 ## 3c. Numerics on the camera's FPU
 XBurstR2 flushes denormal inputs to zero and runs FR=0; the x86 host does neither. The unit tests and the quality battery's
 processing step are run once per release candidate under `qemu-mipsel -cpu XBurstR2`, and the largest output difference against the
@@ -151,3 +156,47 @@ objects with `--as-needed`), so `dlopen` fails unless libm is already loaded.
 
 Stripped file 30444 -> 38984 B (oracle 76360 B). Output is bit-identical to before the fixes (NS, AEC and AGC hashes, host, sanitizers and MIPS/QEMU); see
 `modern_replacement_architecture.md` section 4.6 items 4 and 5. With these fixes F1-F4 all hold.
+
+### 8b. Final footprint and first performance scoring (candidate `136a845` vs oracle `475278e`, MIPS, same methods)
+The inverse FFT imaginary twiddle table was dropped (derived from the forward one by multiplying by +-1.0f; output bit-identical,
+hash `96d1552031a814e6` on x86 -O2, x86 ASan+UBSan and MIPS/QEMU, as before). Footprint:
+
+| Item | Oracle | Candidate (8a) | Candidate final | Ratio final | Rule |
+|---|---|---|---|---|---|
+| `.text` (`size`) | 74406 | 37216 | 35216 | 0.473 | F4 pass, §1 target (<= 0.50) met with margin |
+| `.data` + `.bss` | 332 | 176 | 176 | 0.53 | F1 pass |
+| Stripped `.so` file | 76360 | 38984 | 36984 | 0.48 | |
+| Heap NS / AGC / AEC 16k / AEC 8k | 27156 / 668 / 328608 / 328608 | unchanged | 7756 / 84 / 135608 / 139276 | 0.29 / 0.13 / 0.41 / 0.42 | F2 pass |
+| Stack `ns_process` / `agc_process` / `aec_process` | 5224 / 292 / 17696 | 3548 / 176 / 12332 | 3576 / 176 / 12352 | 0.68 / 0.60 / 0.70 | F3 pass |
+
+(`.text` was 35168 for the FFT change alone; the zero-initialised `gain` array in `ns.c`, added to silence a
+`-Wmaybe-uninitialized` false positive, adds 48 B.)
+
+Performance, §3b method: estimated cycles per 10 ms frame (3.70 FP / 1.35 other), driver and patched howvec as in the deviation note,
+NS policy 1, AGC 10/0 mode 2, AEC with a delayed near-end copy, HPF 300 Hz. XB2 = weights 1/0.66 and 1/0.71 (report-only). %CPU at
+1392 MHz and 100 frames/s (context only). The oracle numbers are from the same oracle build as the first run (unchanged binary).
+
+| Module | Rate | Oracle est. cyc/frame | Candidate | Ratio | P1 | XB2 ratio | %CPU oracle | %CPU candidate |
+|---|---|---|---|---|---|---|---|---|
+| NS | 16k | 356,733 | 159,456 | 2.24 | pass | 2.42 | 2.56 | 1.15 |
+| NS | 8k | 176,061 | 77,030 | 2.29 | pass | 2.46 | 1.26 | 0.55 |
+| AGC | 16k | 17,914 | 9,818 | 1.82 | pass | 1.82 | 0.13 | 0.07 |
+| AGC | 8k | 12,611 | 6,362 | 1.98 | pass | 1.98 | 0.09 | 0.05 |
+| AEC | 16k | 2,362,603 | 1,003,639 | 2.35 | pass | 2.08 | 16.97 | 7.21 |
+| AEC | 8k | 1,189,751 | 501,504 | 2.37 | pass | 2.11 | 8.55 | 3.60 |
+| HPF | 16k | 18,220 | 14,688 | 1.24 | pass | 1.33 | 0.13 | 0.11 |
+| HPF | 8k | 9,140 | 7,388 | 1.24 | pass | 1.32 | 0.07 | 0.05 |
+
+- **P1** pass: all 8 rows candidate <= oracle (smallest margin: HPF, 1.24x).
+- **P2** pass: NS oracle / candidate = 2.24 at 16 kHz and 2.29 at 8 kHz (>= 2.0).
+- **P3** pass: all 32 candidate and 32 oracle run pairs (and a further full candidate repeat) give byte-identical howvec logs.
+- The FFT-negation change cost NS about +1.5% and AEC about +1.3% estimated cycles (NS 16k 156,497 before, 158,847 after; the `gain`
+  initialisation adds about 0.4% more).
+
+**HPF, explained.** HPF estimates 1.24x faster in the candidate although `hpf.c`'s filter design is the same. The sources are not
+identical: the candidate's `hpf.c` (17 lines changed since the oracle) calls a new `biquad_process_block_i16`, which keeps the
+coefficients and state in registers across the block and clamps inline. The oracle's `audio_process_hpf_process` calls the
+per-sample `biquad_process` through a function call for each sample, with the coefficient and state loads and stores and the
+call/return overhead every time. Raw instructions per frame: 8199 (oracle) vs 6140 (candidate) at 16 kHz (160 samples, 51.2 vs 38.4
+per sample), 4119 vs 3100 at 8 kHz (80 samples). Disassembly of both `audio_process_hpf_process` functions confirms the per-sample
+`bal` in the oracle and a tail call into the block function in the candidate. Report-only; no rule depends on it.

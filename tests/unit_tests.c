@@ -1203,6 +1203,10 @@ static int q_num_entries = 0;
 
 static void record_quality_gate(const char *mod, const char *metric, const char *target, const char *measured, const char *status)
 {
+	if (q_num_entries >= (int)(sizeof(q_entries) / sizeof(q_entries[0]))) {
+		fprintf(stderr, "too many quality gate entries\n");
+		exit(1);
+	}
 	snprintf(q_entries[q_num_entries].module, sizeof(q_entries[q_num_entries].module), "%s", mod);
 	snprintf(q_entries[q_num_entries].metric, sizeof(q_entries[q_num_entries].metric), "%s", metric);
 	snprintf(q_entries[q_num_entries].target, sizeof(q_entries[q_num_entries].target), "%s", target);
@@ -1261,7 +1265,7 @@ int main(void)
 	test_fft_guardrails();
 	record_quality_gate("FFT", "RDFT Roundtrip & Energy Error", "< 1e-4", "< 1e-5 error", "PASS");
 
-	printf("\nAll 11 Unit & E2E Quality Tests Passed Successfully!\n");
+	printf("\nAll %d Unit & E2E Quality Tests Passed Successfully!\n", q_num_entries);
 
 	/* Publish measured feature quality guarantee matrix directly to GITHUB_STEP_SUMMARY */
 	const char *summary_file = getenv("GITHUB_STEP_SUMMARY");

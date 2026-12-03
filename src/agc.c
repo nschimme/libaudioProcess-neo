@@ -286,7 +286,6 @@ int audio_process_agc_process(void *agc, const int16_t *const *in_near,
 
 	const int limiter_on = st->config.limiterEnable;
 	uint8_t saturated = 0;
-	int32_t gains[AGC_CHUNK];
 
 	/* run from block boundary to block boundary, so the inner loop has no
 	 * state tests: peak tracking, gain ramp, multiply, range check */
@@ -332,8 +331,6 @@ int audio_process_agc_process(void *agc, const int16_t *const *in_near,
 					peak = a;
 
 				int32_t g11 = gain >> 11;
-				if (multi)
-					gains[i] = gain >> 6;
 				gain += step;
 
 				int32_t y;
@@ -361,8 +358,11 @@ int audio_process_agc_process(void *agc, const int16_t *const *in_near,
 		for (size_t b = 1; b < num_bands; b++) {
 			const int16_t *bi = in_near[b] + pos;
 			int16_t *bo = out[b] + pos;
-			for (size_t i = 0; i < run; i++) {
-				int32_t y = (int32_t)(((int64_t)bi[i] * gains[i] + 32768) >> 16);
+			/* the gain of sample i is gain_start + i * step (the loop above
+			 * adds step per sample), so no per-sample gain buffer is kept */
+			uint32_t g = (uint32_t)gain_start;
+			for (size_t i = 0; i < run; i++, g += (uint32_t)step) {
+				int32_t y = (int32_t)(((int64_t)bi[i] * ((int32_t)g >> 6) + 32768) >> 16);
 				bo[i] = agc_out(y, limiter_on);
 			}
 		}

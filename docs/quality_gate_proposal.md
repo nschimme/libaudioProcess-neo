@@ -57,6 +57,7 @@ of improvement. The TCD development half stays as a second report; B3 still appl
 | B8 | The ABI symbol check passes (19 names) |
 | B9 | Competing-speaker clips: per-SNR mean delta ≥ −0.05 (not yet measured for the current build) |
 | B10 | Chain rows (§2): B1 and B3 applied to the chain at both rates |
+| B11 | ViSQOL agreement (added 2026-12-03, before any round-2 build was scored): on the set where B1 is judged (D1, §2a), the overall ViSQOL delta vs the oracle (speech mode, 16 kHz; 8 kHz outputs upsampled with a band-limited reference) has a paired bootstrap 95% lower bound ≥ −0.05 at 16 and 8 kHz, policy 1. Reason: no public human-rated data validates Zimtohrli or ViSQOL for choosing between noise suppressors (TMHINT-QI: paired accuracy 0.49 and 0.41, near chance), so a build must hold on both metrics the project trusts. PESQ and DNSMOS stay report-only |
 
 ## 3a. Footprint rule (all must hold; both libraries built for MIPS with their own Makefile, same toolchain, stripped)
 | # | Criterion |

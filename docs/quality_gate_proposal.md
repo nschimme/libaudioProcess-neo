@@ -99,7 +99,8 @@ oracle. Each axis is reported separately; no axis offsets another.
 None of these sets has been used by this project, so all are sealed. They are scored only in the `holdout` CI job, which runs on
 manual dispatch (`workflow_dispatch`, input `score_holdout`), once per release candidate; constants are never chosen on them. Processing
 runs on host builds of both libraries (§3c covers MIPS numerics). Data is downloaded by URL, checked against a SHA-256 pinned in the
-repository, stored as mono int16 at its native rate and cached by GitHub Actions (rates are converted at scoring time); no audio is committed to the repository.
+repository, stored as lossless FLAC (mono, 16-bit, native rate; the pinned content hash is taken over the decoded samples, so the
+encoder version cannot change it) and cached by GitHub Actions (rates are converted at scoring time); no audio is committed to the repository.
 
 | Set | Source | Size | Use |
 |---|---|---|---|

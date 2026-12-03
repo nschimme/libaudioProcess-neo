@@ -50,13 +50,13 @@ after a 20 dB noise rise, an int16-range output, state reset, and the accepted r
 build that had the defect it guards against.
 
 ## Held-out sets (sealed)
-The public sets of `docs/quality_gate_proposal.md` section 3e (H1 and H1-FB DNS dev test sets, H2 DNS V2+V3 blind set, H3 and H4 AEC
-Challenge 2021 and 2022 blind sets) plus the DNSMOS and AECMOS models are fetched by `scripts/fetch_holdout.py`, never committed.
+The public sets of `docs/quality_gate_proposal.md` section 3e (H1 DNS dev test set, H2 DNS V2+V3 blind set, H3 and H4 AEC
+Challenge 2021 and 2022 blind sets, H5 VoiceBank+DEMAND test set) plus the DNSMOS and AECMOS models are fetched by `scripts/fetch_holdout.py`, never committed.
 `scripts/holdout_manifest.json` pins each archive and model by URL (models by commit SHA), SHA-256 and size, and each processed set by
 `processed_sha256`. The script streams with retries and resume, verifies the archive, reads it member by member, stores every clip as mono
 16-bit FLAC at its native rate (no resampling; scoring converts), writes `index.csv` per set (duration, original rate, subset, SNR for
 H2, mic/lpb pair id, scenario and movement flag for H3 and H4), verifies each FLAC decodes bit-identical to the int16 source, and
-deletes the archive. Layout: `H1/`, `H1-FB/`, `H2/<subset>/`, `H3/<scenario>/`, `H4/<scenario>/`, `models/`. `--check` recomputes
+deletes the archive. Layout: `H1/`, `H2/<subset>/`, `H3/<scenario>/`, `H4/<scenario>/`, `H5/noisy/`, `H5/clean/`, `models/`. `--check` recomputes
 `processed_sha256` (hash over sorted path plus content hash, where a FLAC's content hash covers the sample rate and decoded samples, so
 the encoder version cannot change it). The CI `holdout` job (manual `workflow_dispatch`, input `score_holdout`) caches the output
 directory under a key from the manifest and script hashes, fetches on a miss, always runs `--check`, and currently stops at a
@@ -64,5 +64,7 @@ placeholder; scoring is not yet implemented.
 
 Sealing rule: until the scoring step is written and the dev rules (section 3e) pass, nobody runs either library or any metric on these
 files, and nobody listens to them. Downloading, checksums, listing files and reading headers or index metadata is allowed. Constants are
-never tuned on them. The index shows H1 and H1-FB carry no SNR and no clean reference (real recordings only); H2 carries SNR in the file
+never tuned on them. The index shows H1 carries no SNR and no clean reference (real recordings only); H2 carries SNR in the file
 name.
+
+H5 (Edinburgh DataShare 10283/2791, CC BY 4.0; licence text at bitstream 7e7bc32f-e94a-436a-8e97-416a972c7e1a, first line "Creative Commons License: Attribution 4.0 International") is built from three pinned archives: `noisy_testset_wav.zip`, `clean_testset_wav.zip` and `logfiles.zip` (`log_testset.txt` gives each clip's noise type and SNR). It holds 824 clips at 48 kHz, mono 16-bit, stored as `H5/noisy/<id>.flac` and `H5/clean/<id>.flac`; `index.csv` pairs them by id with `noise` (bus, cafe, living, office, psquare) and `snr_db` (2.5, 7.5, 12.5, 17.5). Noisy and clean clips have equal lengths.

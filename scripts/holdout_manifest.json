@@ -10,15 +10,6 @@
       },
       "processed_sha256": "311b34dc217062bbfd5c1863fb1ff4a7e29ea905c90755249597971de680be84"
     },
-    "H1-FB": {
-      "archive": {
-        "name": "DNS fullband dev test set (48 kHz)",
-        "url": "https://dns3public.blob.core.windows.net/dns3archive/datasets_fullband/datasets_fullband.dev_testset_fullband.tar.bz2",
-        "sha256": "8fb38895eaa61dd4a9866643506e8493ecc786da4315e4904b4edf57ff1143d9",
-        "size": 429964472
-      },
-      "processed_sha256": "e772612347f94c5c53955b2d7cd58fd485fa8db510e67ae9a09791c209a57526"
-    },
     "H2": {
       "archive": {
         "name": "DNS V2+V3 combined blind set",
@@ -45,6 +36,33 @@
         "size": 2829528719
       },
       "processed_sha256": "db5acf293288d31172cce01be2c2ff846784bc2827a86bd15c6175cb39961411"
+    },
+    "H5": {
+      "license": "CC BY 4.0, https://datashare.ed.ac.uk/server/api/core/bitstreams/7e7bc32f-e94a-436a-8e97-416a972c7e1a/content",
+      "archive": {
+        "name": "VoiceBank+DEMAND noisy test set (48 kHz)",
+        "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/13c1bfbf-14a6-41db-9b41-8f7310f01ad5/content",
+        "sha256": "ba4a893f45b627f15209ba30ab584dd495b3680cd6f216dd08d143a257611993",
+        "size": 170578854,
+        "file_name": "noisy_testset_wav.zip"
+      },
+      "companions": [
+        {
+          "role": "clean",
+          "name": "clean_testset_wav.zip",
+          "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+          "sha256": "b60bfc2b9df38466d8eb45057c087c6e5dee196c67a0ed7bca628ae2a8611c4e",
+          "size": 154332064
+        },
+        {
+          "role": "log",
+          "name": "logfiles.zip",
+          "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/11185dc8-9cf1-405b-b858-35bd6a04aedd/content",
+          "sha256": "ab37c41f31bc2b6c204cc10c8e5bb8bde800307fdb49f277e366d986fefc9e39",
+          "size": 115932
+        }
+      ],
+      "processed_sha256": "94f736d5a497ddc847c17fa2a32a2356cf55ccef6c9006b0d70fb328450b732f"
     },
     "models": {
       "files": [

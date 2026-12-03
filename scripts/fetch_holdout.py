@@ -139,7 +139,7 @@ def subdir_and_meta(setname, member):
         meta["movement"] = "1" if m.group(2) else "0"
         meta["role"] = m.group(3).lower()
         meta["session"] = m.group(1)
-    else:  # H1, H1-FB: only real recordings; no SNR, no clean reference in the archive
+    else:  # H1: only real recordings; no SNR, no clean reference in the archive
         m = re.match(r"ms_realrec_([a-z]+)_", low)
         meta["category"] = m.group(1) if m else ""
         meta["distance"] = "far" if "_far" in low else ("near" if "_near" in low else "")
@@ -147,7 +147,7 @@ def subdir_and_meta(setname, member):
 
 
 EXTRA_COLS = {
-    "H1": ["category", "distance"], "H1-FB": ["category", "distance"], "H2": ["snr_db"],
+    "H1": ["category", "distance"], "H2": ["snr_db"],
     "H3": ["pair_id", "session", "movement", "role"], "H4": ["pair_id", "session", "movement", "role"],
 }
 
@@ -171,6 +171,38 @@ def process_archive_set(setname, entry, archive_path, out_root):
         rows.append(row)
     rows.sort(key=lambda r: r["path"])
     cols = ["path", "subset", "duration_s", "orig_rate", "orig_channels", "orig_subtype", "samples", "orig_name"] + EXTRA_COLS[setname]
+    with open(os.path.join(setdir, "index.csv"), "w", newline="") as f:
+        w = csv.DictWriter(f, cols, lineterminator="\n")
+        w.writeheader()
+        w.writerows(rows)
+    return len(rows)
+
+
+def process_h5(noisy_zip, clean_zip, log_zip, out_root):
+    """VoiceBank+DEMAND test set: H5/noisy/<id>.flac, H5/clean/<id>.flac, index.csv pairing them with noise type and SNR."""
+    setdir = os.path.join(out_root, "H5")
+    with zipfile.ZipFile(log_zip) as z:
+        log = {}
+        for line in z.read("log_testset.txt").decode().splitlines():
+            parts = line.split()
+            if len(parts) == 3 and re.match(r"p\d+_\d+$", parts[0]):
+                log[parts[0]] = (parts[1], float(parts[2]))
+    rows, ids = [], {}
+    for role, zp in (("noisy", noisy_zip), ("clean", clean_zip)):
+        ids[role] = {}
+        for member, fobj in iter_members(zp):
+            fid = os.path.splitext(os.path.basename(member))[0]
+            ids[role][fid] = convert(fobj, os.path.join(setdir, role, fid + ".flac"))
+    if set(ids["noisy"]) != set(ids["clean"]) or set(ids["noisy"]) != set(log):
+        raise SystemExit("H5: noisy/clean/log id sets differ")
+    for fid in sorted(log):
+        rate, ch, subtype, frames = ids["noisy"][fid]
+        crate, cch, csub, cframes = ids["clean"][fid]
+        rows.append({"id": fid, "noisy_path": "noisy/%s.flac" % fid, "clean_path": "clean/%s.flac" % fid,
+                     "noise": log[fid][0], "snr_db": "%g" % log[fid][1],
+                     "duration_s": "%.4f" % (frames / rate), "orig_rate": rate, "clean_orig_rate": crate,
+                     "orig_channels": ch, "orig_subtype": subtype, "samples": frames, "clean_samples": cframes})
+    cols = list(rows[0])
     with open(os.path.join(setdir, "index.csv"), "w", newline="") as f:
         w = csv.DictWriter(f, cols, lineterminator="\n")
         w.writeheader()
@@ -238,17 +270,25 @@ def main():
             print("models: %d files" % len(s["files"]))
         else:
             e = s["archive"]
-            e["file"] = os.path.basename(e["url"])
+            e["file"] = e.get("file_name") or os.path.basename(e["url"])
             p = fetch_verified(e, arch, a.pin)
+            comp = {}
+            for c in s.get("companions", []):
+                c["file"] = c["name"]
+                comp[c["role"]] = fetch_verified(c, arch, a.pin)
             if os.path.isdir(os.path.join(out, n)):
                 import shutil
                 shutil.rmtree(os.path.join(out, n))
-            cnt = process_archive_set(n, e, p, out)
+            if n == "H5":
+                cnt = process_h5(p, comp["clean"], comp["log"], out)
+            else:
+                cnt = process_archive_set(n, e, p, out)
             nbytes = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(os.path.join(out, n)) for f in fs if f.endswith(".flac"))
             print("%s: %d files, %.1f MB FLAC" % (n, cnt, nbytes / 1e6))
             if not a.keep_archives:
-                os.remove(p)
-        for e in ([s["archive"]] if "archive" in s else s["files"]):
+                for q in [p] + list(comp.values()):
+                    os.remove(q)
+        for e in ([s["archive"]] + s.get("companions", []) if "archive" in s else s["files"]):
             e.pop("file", None)
         digest = tree_hash(os.path.join(out, n))
         if a.pin:

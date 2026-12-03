@@ -64,6 +64,17 @@
       ],
       "processed_sha256": "94f736d5a497ddc847c17fa2a32a2356cf55ccef6c9006b0d70fb328450b732f"
     },
+    "H7": {
+      "license": "CC BY 4.0 (DNS-Challenge repository data licence), https://github.com/microsoft/DNS-Challenge/blob/master/LICENSE",
+      "archive": {
+        "name": "DNS Challenge ICASSP 2022 (DNS4) blind set, testclips only (enrollment_speech skipped)",
+        "url": "https://dns4public.blob.core.windows.net/dns4archive/blind_testset_bothtracks.zip",
+        "sha256": "317b348f4c0955424c1dafdd17fff4669194eae0f7b1349f2c91755d53d7a16f",
+        "size": 1658455878,
+        "only_members": "/testclips/"
+      },
+      "processed_sha256": "d3b082b1aff9f2fcd549df6051e2192cb5fa574b4e02fe3a351f24fe24696fbf"
+    },
     "models": {
       "files": [
         {

@@ -67,4 +67,6 @@ files, and nobody listens to them. Downloading, checksums, listing files and rea
 never tuned on them. The index shows H1 carries no SNR and no clean reference (real recordings only); H2 carries SNR in the file
 name.
 
+H7 (round 3, `docs/quality_gate_proposal.md` section 3g) is the DNS Challenge ICASSP 2022 blind set (`blind_testset_bothtracks.zip`, CC BY 4.0): 859 real 10 s clips at 48 kHz, stored as `H7/mobile/` (638) and `H7/desktop/` (221) with `channel` (primary or neighbor) in `index.csv`; the enrolment clips are skipped through the manifest's `only_members` filter. H6 (referenced set) is still unsealed because the only candidate, EARS-WHAM, needs a 73 GB noise download (section 3g). It is sealed like H1-H5.
+
 H5 (Edinburgh DataShare 10283/2791, CC BY 4.0; licence text at bitstream 7e7bc32f-e94a-436a-8e97-416a972c7e1a, first line "Creative Commons License: Attribution 4.0 International") is built from three pinned archives: `noisy_testset_wav.zip`, `clean_testset_wav.zip` and `logfiles.zip` (`log_testset.txt` gives each clip's noise type and SNR). It holds 824 clips at 48 kHz, mono 16-bit, stored as `H5/noisy/<id>.flac` and `H5/clean/<id>.flac`; `index.csv` pairs them by id with `noise` (bus, cafe, living, office, psquare) and `snr_db` (2.5, 7.5, 12.5, 17.5). Noisy and clean clips have equal lengths.

@@ -128,6 +128,11 @@ def subdir_and_meta(setname, member):
                "noisy_blind_testset_v3_challenge_withsnr_16k": "V3"}[parts[-2].lower()]
         m = SNR_RE.search(base)
         meta["snr_db"] = m.group(1) if m else ""
+    elif setname == "H7":
+        # DNS Challenge ICASSP 2022 blind set: only testclips/ (enrollment_speech/ is skipped by the caller).
+        sub = "mobile" if "_Mobile_" in base else "desktop"
+        meta["channel"] = "neighbor" if "neighbor" in low else "primary"
+        meta["clip_id"] = base[:-4] if base.lower().endswith(".wav") else base
     elif setname in ("H3", "H4"):
         sub = {"doubletalk": "doubletalk", "farend-singletalk": "farend-singletalk",
                "nearend-singletalk": "nearend-singletalk"}[parts[-2]]
@@ -148,6 +153,7 @@ def subdir_and_meta(setname, member):
 
 EXTRA_COLS = {
     "H1": ["category", "distance"], "H2": ["snr_db"],
+    "H7": ["channel"],
     "H3": ["pair_id", "session", "movement", "role"], "H4": ["pair_id", "session", "movement", "role"],
 }
 
@@ -156,7 +162,10 @@ def process_archive_set(setname, entry, archive_path, out_root):
     setdir = os.path.join(out_root, setname)
     os.makedirs(setdir, exist_ok=True)
     rows, seen = [], set()
+    only = entry.get("only_members")  # substring filter, e.g. "/testclips/" for H7
     for member, fobj in iter_members(archive_path):
+        if only and only not in member:
+            continue
         sub, meta = subdir_and_meta(setname, member)
         rel = "/".join(x for x in (sub, norm_name(member)) if x)
         if rel in seen:

@@ -5,6 +5,12 @@ on:
     branches: [ main, "**" ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      score_holdout:
+        description: "Run the held-out set job (docs/quality_gate_proposal.md section 3e)"
+        type: boolean
+        default: false
 
 jobs:
   build-and-eval:
@@ -81,3 +87,31 @@ jobs:
           cd candidate
           make process_wav
           python3 scripts/eval_quality_tcd.py ../libaudioProcess_baseline_mips.so ../libaudioProcess_candidate_mips.so
+
+  holdout:
+    # Manual only: the held-out sets are sealed and scored once per release candidate (gate section 3e).
+    if: github.event_name == 'workflow_dispatch' && inputs.score_holdout
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Python dependencies
+        run: pip3 install --break-system-packages onnxruntime soundfile scipy numpy librosa
+
+      - name: Cache processed held-out sets
+        id: holdout-cache
+        uses: actions/cache@v4
+        with:
+          path: holdout_data
+          key: holdout-${{ hashFiles('scripts/holdout_manifest.json', 'scripts/fetch_holdout.py') }}
+
+      - name: Fetch and normalise held-out sets
+        if: steps.holdout-cache.outputs.cache-hit != 'true'
+        run: python3 scripts/fetch_holdout.py --out holdout_data
+
+      - name: Verify processed held-out sets against the manifest
+        run: python3 scripts/fetch_holdout.py --out holdout_data --check
+
+      - name: Score held-out sets
+        run: echo "scoring not yet implemented (gate 3e)"

@@ -1,0 +1,92 @@
+{
+  "comment": "Sealed public held-out sets (docs/quality_gate_proposal.md section 3e). sha256/size are of the downloaded files; processed_sha256 is over the normalised output (native rate, mono 16-bit FLAC, hashed on decoded samples + rate) plus index.csv.",
+  "sets": {
+    "H1": {
+      "archive": {
+        "name": "DNS dev test set (16 kHz)",
+        "url": "https://dns3public.blob.core.windows.net/dns3archive/datasets/datasets.dev_testset.tar.bz2",
+        "sha256": "9d5bed9c6d319faddcf9ad6bcf44d2dbcd7c23cbbeda880f42983ab04307f3bd",
+        "size": 167099243
+      },
+      "processed_sha256": "311b34dc217062bbfd5c1863fb1ff4a7e29ea905c90755249597971de680be84"
+    },
+    "H1-FB": {
+      "archive": {
+        "name": "DNS fullband dev test set (48 kHz)",
+        "url": "https://dns3public.blob.core.windows.net/dns3archive/datasets_fullband/datasets_fullband.dev_testset_fullband.tar.bz2",
+        "sha256": "8fb38895eaa61dd4a9866643506e8493ecc786da4315e4904b4edf57ff1143d9",
+        "size": 429964472
+      },
+      "processed_sha256": "e772612347f94c5c53955b2d7cd58fd485fa8db510e67ae9a09791c209a57526"
+    },
+    "H2": {
+      "archive": {
+        "name": "DNS V2+V3 combined blind set",
+        "url": "https://dnschallengepublic.blob.core.windows.net/dns3archive/V2_V3_Challenge_Combined_Blindset.zip",
+        "sha256": "9c38502bdb243f7c356bf60a5157c184809916c06031629d027cfe76f47fd5b8",
+        "size": 777994953
+      },
+      "processed_sha256": "bfe33e9400cdd98f27d2a3663a6aaee2f8a17b35a41a01aec5a1014a616de0fb"
+    },
+    "H3": {
+      "archive": {
+        "name": "AEC Challenge Interspeech 2021 blind set (16 kHz)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/interspeech2021/blind_test_set_interspeech2021.zip",
+        "sha256": "0681ce94dd76ec8e62811e8811742f790ed9f345621ca0a689b9b82540c8321f",
+        "size": 893892314
+      },
+      "processed_sha256": "c032009b7480b5126d069d3666ec50a8f3f2cfabc6077e8baabad1c2e7137eac"
+    },
+    "H4": {
+      "archive": {
+        "name": "AEC Challenge ICASSP 2022 blind set (48 kHz)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/icassp2022/blind_test_set_icassp2022.zip",
+        "sha256": "ff07a8d30cdb473b2d15352b419f08badb1e50ab6a661001cdbe881ccb7f06de",
+        "size": 2829528719
+      },
+      "processed_sha256": "db5acf293288d31172cce01be2c2ff846784bc2827a86bd15c6175cb39961411"
+    },
+    "models": {
+      "files": [
+        {
+          "name": "sig_bak_ovr.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/DNS-Challenge/785ab12275d5cf9341c5e946b0eee9f8825ece3b/DNSMOS/DNSMOS/sig_bak_ovr.onnx",
+          "sha256": "269fbebdb513aa23cddfbb593542ecc540284a91849ac50516870e1ac78f6edd",
+          "size": 1157965,
+          "expects_rate_hz": 16000
+        },
+        {
+          "name": "aecmos.py",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/aecmos.py",
+          "sha256": "8e418413182c918f0b1e909b733e8bdeb2e5a44dd4223ef8bffc98ca04b0a559",
+          "size": 5268
+        },
+        {
+          "name": "Run_1663915512_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1663915512_Stage_0.onnx",
+          "sha256": "f53122f43cb7e5b77ec797e85c8b997cfc2aac8220857c709226d876de8c0a99",
+          "size": 1170192,
+          "expects_rate_hz": 16000,
+          "note": "v4, needs scenario marker"
+        },
+        {
+          "name": "Run_1663829550_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1663829550_Stage_0.onnx",
+          "sha256": "b517d8d9ca2f91ea55d15f605a15917c19be5d832868fe115c7c5bc48986dae1",
+          "size": 1170947,
+          "expects_rate_hz": 16000,
+          "note": "v4 no scenarios"
+        },
+        {
+          "name": "Run_1668423760_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1668423760_Stage_0.onnx",
+          "sha256": "b57bc007046d7230008ad2b802cb378f998ff3d96be074389a4d07533b7d4aaf",
+          "size": 2682822,
+          "expects_rate_hz": 48000,
+          "note": "fullband v1, needs scenario marker"
+        }
+      ],
+      "processed_sha256": "95b8d6f17b75369b8844c93b159fe7497bfd4884eb8bd296f990b8f6c98c287d"
+    }
+  }
+}

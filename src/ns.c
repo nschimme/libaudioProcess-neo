@@ -290,14 +290,12 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 			 * dips far below its peaks. */
 			if (sp > NS_HOLD_GAMMA * st->noise_power[k] && ad < NS_HOLD_AD)
 				ad = NS_HOLD_AD;
-			/* The fall target depends on the frame type. In speech frames, follow
-			 * the raw power so the estimate cannot stay inflated by an utterance.
-			 * In pauses, follow the smoothed power: chasing |Y|^2 troughs there
-			 * biases the estimate low and makes fluctuating noise (babble) look
-			 * like speech. A fast fall lets it recover between utterances instead
-			 * of inheriting the level of the preceding speech. */
+			/* The fall target is the smoothed power in every frame type. Following raw
+			 * |Y|^2 troughs (an earlier blend by frame presence) biases the estimate
+			 * 1-2 dB low, because the minimum of a fluctuating power is below its mean;
+			 * the fast fall (weight 0.70) still lets it recover between utterances. */
 			float tgt = p[k];
-			float fall_ref = st->frame_p_prev * p[k] + (1.0f - st->frame_p_prev) * sp;
+			float fall_ref = sp;
 			if (fall_ref < st->noise_power[k]) {
 				ad = NS_NOISE_FALL_AD;
 				tgt = fall_ref;

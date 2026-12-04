@@ -451,6 +451,18 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
   below the oracle) only if its correlation exceeds M0's by at least 0.10 and the bootstrap interval of that difference excludes 0. Otherwise M0
   stays. If no measure reaches 0.30, the result goes to the maintainer before any change. The study's script, its hash and all figures go in §6;
   M0 stays a report-only row whatever the outcome.
+- *First run (2026-12-04, `scripts/echo_measure_study.py` SHA-256 `af8ae7fb...1edc`).* Pooled Spearman with the AECMOS echo delta: M0 +0.562,
+  M1 +0.574, M2 +0.726; M2 − M0 +0.164 [+0.091, +0.239]. Median M2, oracle against `1f9ccdc`: 51.4 against 39.5 dB (H3 16 kHz), 50.7 against
+  40.2 (H3 8 kHz), 28.1 against 32.6 (H4 16 kHz). Not adopted: a synthetic check (FA/MK-free generated signals, no real audio) then showed that
+  clipping γ'² at 0 leaves a positive bias proportional to the output's noise power, so M2 as written still rewards muting background noise: with the
+  echo removed and the noise kept it reads up to 9 dB (noise -45 dBFS) or 20 dB (-35 dBFS) below a muted output.
+- *Amendment 1 to the study (2026-12-04, after the first run and the synthetic check, before any rerun):* M2 drops the clip at 0 (the
+  correction (γ² − 1/K)/(1 − 1/K) stays, the band sum of γ'² S may go negative and is then floored at the 1 LSB² output floor). On the synthetic
+  check this removes the noise-muting credit in 22 of 24 cases; a known limit remains for low-frequency-heavy far signals with loud noise and short
+  scored portions (16 kHz, pink far, noise -35 dBFS, 10 s: no separation), where the estimator's variance, not its bias, dominates. The study is
+  rerun once with this M2 under the same data, builds, criterion and decision rule. The first run's figures were seen before this amendment.
+  Whether "median no more than 3 dB below the oracle" suits M2 (both libraries can sit near the output floor) is a separate question; if M2 is
+  adopted, the bound goes to the maintainer with the rerun's medians before any counted run.
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 

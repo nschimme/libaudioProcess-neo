@@ -425,6 +425,13 @@ with real loopback recordings not used here, before any audio of it is processed
 - **H9:** AEC Challenge ICASSP 2023 blind set, `blind_test_set_icassp2023.zip` (4.64 GB, SHA-256 `4eb15a85...b200`; its MD5 matches the one the repository README publishes). 48 kHz mono: far-end single talk 300 pairs, double talk 300, near-end single talk 200, 12.2-77.8 s; the 800 personalised-track enrolment clips are stored apart (`subset=enrl`) and are not AEC test material. Processed hash `cd060638...0151`.
 - No session of either set occurs in H3, H4 or the other set, so no clip was dropped. Both rebuild to the same processed hash. Licence: repository MIT; data provided as is under its sources' terms, with no restriction on evaluation found.
 
+**Considered and withdrawn (2026-12-04): ERLE on echo-present frames.** After the 8 kHz H-A2 gap of the development build `1f9ccdc` was seen
+(first 50 H3 far-end clips: 11.2 against 17.3 dB), a change was drafted: ERLE only on frames where the microphone is 10 dB above its own floor,
+meant to remove the oracle's credit for muting background noise. On synthetic FA/MK clips (no real recording scored) it widened the gap from 7 to
+25 dB: the oracle mutes the noise during echo too, so the change kept that credit and dropped the quiet frames where both libraries tie. It was
+withdrawn before any commit; H-A2, A13, H-A4 and H-A5 stay as written. If 8 kHz H-A2 is the only failure at the end of the round, it is reported
+as a named deviation, not re-measured.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)

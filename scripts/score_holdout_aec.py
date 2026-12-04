@@ -374,6 +374,9 @@ def make_report(r, lat, info, noise_lines, meta):
                 if sc == "nst" and "lag_o" in h:
                     for nm, nmx in (("o", "oracle"), ("c", "candidate")):
                         k = CFG_LAT(lat, nm, rate)
+                        if k is None:              # report without --json: latency unknown, no lag check
+                            P(f"  - {nmx} output-to-mic lag on near-end single talk: counts {h['lag_' + nm].value_counts().to_dict()} (latency unknown: pass --json)")
+                            continue
                         bad_ = h[(h["lag_" + nm] - k).abs() > 2]
                         P(f"  - {nmx} output-to-mic lag on near-end single talk: known {k}, counts {h['lag_' + nm].value_counts().to_dict()}, flagged (>2 from known): {len(bad_)}")
             inval = ""

@@ -394,6 +394,9 @@ static void aec_delay_estimate(struct aec_state *st, const float *D_re, const fl
  * echo then sits that many partitions earlier). The far-end spectra history belongs to the old alignment and is cleared. */
 static void aec_move_taps(struct aec_state *st, int parts)
 {
+#ifdef AEC_DIAG
+	st->dg_reset += 1;
+#endif
 	const int P = st->num_partitions;
 	if (parts > 0) {
 		for (int p = 0; p + parts < P; p++) {
@@ -434,6 +437,9 @@ static void aec_kf_reset(struct aec_state *st)
 
 static void aec_wipe(struct aec_state *st)
 {
+#ifdef AEC_DIAG
+	st->dg_copy = 1;
+#endif
 	aec_kf_reset(st);
 	memset(st->W_re, 0, sizeof(st->W_re));
 	memset(st->W_im, 0, sizeof(st->W_im));
@@ -1072,6 +1078,9 @@ static void pbfdaf_process_block(struct aec_state *st,
 			const bool no_echo = st->echo_mem <= 0.0f;
 			if (!st->near_state && od < AEC_OD_ECHO)
 				od = AEC_OD_ECHO;
+#ifdef AEC_DIAG
+			st->dg_cde = c_avg; st->dg_cxd = od; st->dg_hard = (float)(st->near_state + 2 * no_echo);
+#endif
 
 			for (int k = 0; k < K; k++) {
 				float g_lin = 1.0f - oversub * R[k] / (st->See[k] + eps);
@@ -1135,9 +1144,22 @@ static void pbfdaf_process_block(struct aec_state *st,
 			fwrite(y_time + L, sizeof(float), L, st->dg2);
 			fwrite(y_time + L, sizeof(float), L, st->dg2);
 		}
-		fprintf(st->dg, "%ld %d %.4g %.4g %.4g %.4g %.4g %.4g %d %d %.3f %.3f %.3f %d %d %d %.3f %.3f %.0f\n", st->dg_blk, (int)far_active,
+		fprintf(st->dg, "%ld %d %.4g %.4g %.4g %.4g %.4g %.4g %d %d %.3f %.3f %.3f %d %d %d %.3f %.3f %.0f", st->dg_blk, (int)far_active,
 			near_energy, res_energy, res_energy, st->Sd, st->Sd, st->Sd, st->lag_ok, st->lag_best,
 			st->dg_cmax, st->dg_gmean, st->eta, st->dg_copy, st->dg_reset, (int)guard, st->dg_cde, st->dg_cxd, st->dg_hard);
+		{
+			int k0 = (int)(300.0f * (float)N / fs), k1 = (int)(3500.0f * (float)N / fs); if (k1 > K - 1) k1 = K - 1;
+			float yd = 0, gm = 0, pr = 0, pe = 0, e2s = 0; int np = 0;
+			for (int k = k0; k <= k1; k++) {
+				float dd = D_re[k] * D_re[k] + D_im[k] * D_im[k], yy = H_re[k] * H_re[k] + H_im[k] * H_im[k];
+				yd += yy > dd; gm += st->gam[k];
+				const float pm = AEC_KF_PMAX * (st->wbar[k] > 1.0f ? st->wbar[k] : 1.0f);
+				for (int p = 0; p < P; p++) { pr += st->Pk[p][k] / pm; np++; }
+				pe += st->PEs[k]; e2s += Eb_re[k] * Eb_re[k] + Eb_im[k] * Eb_im[k];
+			}
+			int nb = k1 - k0 + 1;
+			fprintf(st->dg, " %d %.3f %.3f %.3f %.3f %.3f %d\n", st->delay_samples, yd / nb, gm / nb, pr / np, pe / (e2s + 1e-9f), st->Syb / (st->Sd + 1e-9f), (int)st->diverge);
+		}
 		st->dg_cde = st->dg_cxd = st->dg_hard = 0;
 		st->dg_copy = st->dg_reset = 0;
 	}

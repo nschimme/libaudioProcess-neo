@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""AEC held-out scoring for H3 and H4 of docs/quality_gate_proposal.md section 3e (H-A1, H-A2, H-A3).
+"""AEC held-out scoring for H3 and H4 of docs/quality_gate_proposal.md section 3e (H-A1, H-A2, H-A3) and for the sealed sets H8 and H9
+of section 3i (H-A4, H-A5; --sets H8,H9).  H8 is scored like H3 (16 kHz native; 16 and 8 kHz), H9 like H4 (48 kHz native; 48, 32, 16, 8 kHz).
+H-A4 = H-A1 at 16 kHz (gated, amendment 3 double-talk rule) and H-A2 at 16 and 8 kHz (gated, one verdict); H-A5 = H-A1 and H-A2 on H9 at
+16 kHz (gated); H9 at 48/32 kHz candidate-only absolute, 8 kHz report-only.  The H9 index subset enrl (personalised-track enrolment
+clips, not AEC test material) is skipped explicitly and the count reported.
 
   score_holdout_aec.py --data DIR --libdir DIR [--oracle 475278e] --cand COMMIT|bypass --out PREFIX --work DIR
                        [--sets H3,H4] [--jobs 4] [--limit N] [--models DIR]
@@ -46,17 +50,19 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = 20261203
 CFG = {}
 ERLE_FLOOR = 1.0                      # LSB^2 per sample (section 3h amendment 1 item 3)
-RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000]}
+RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000], "H8": [16000, 8000], "H9": [48000, 32000, 16000, 8000]}
 MODEL16, MODEL48 = "Run_1663915512_Stage_0.onnx", "Run_1668423760_Stage_0.onnx"
 SCEN = {"farend-singletalk": "st", "nearend-singletalk": "nst", "doubletalk": "dt"}
 SCEN_ORDER = ["farend-singletalk", "doubletalk", "nearend-singletalk"]
-GATED_MOS = {("H3", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
+GATED_MOS = {("H3", 16000): MODEL16, ("H8", 16000): MODEL16, ("H9", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
 A13_ROWS = {("H4", 16000)}            # section 3i A13: H4 at 16 kHz is also gated for H-A1 and H-A2 (explicit view; the 3e labels above are kept)
 DT_OTHER_GUARD = -0.15                # section 3i amendment 3: lower bound of the double-talk other-DMOS delta alone
 ABS_RATES = (32000, 48000)            # the oracle writes uninitialised memory there (section 4.6 item 15): candidate only, absolute figures
 MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
-             ("H4", 16000): MODEL16, ("H4", 8000): MODEL16}
-GATED_ERLE = {("H3", 16000), ("H3", 8000)}
+             ("H4", 16000): MODEL16, ("H4", 8000): MODEL16, ("H8", 16000): MODEL16, ("H8", 8000): MODEL16,
+             ("H9", 48000): MODEL48, ("H9", 32000): MODEL48, ("H9", 16000): MODEL16, ("H9", 8000): MODEL16}
+GATED_ERLE = {("H3", 16000), ("H3", 8000), ("H8", 16000), ("H8", 8000), ("H9", 16000)}
+SET_LABEL = {"H8": "H-A4", "H9": "H-A5"}          # section 3i: H8 and H9 verdicts carry the gate name instead of H-A1/H-A2/H-A3
 # Per-clip cap on M2 (dB) in the gated echo measure: docs/quality_gate_proposal.md section 3i, "Bound" bullet (maintainer's decision
 # 2026-12-04): C fitted once to AECMOS echo saturation on development data by the rule written before the fit.  Not selected here.
 M2_CAP = 36.0
@@ -317,6 +323,8 @@ def job(args):
 # ---------------------------------------------------------------- data and noise level
 def load_pairs(data, name):
     df = pd.read_csv(f"{data}/{name}/index.csv", dtype=str, keep_default_na=False)
+    skipped = int((df.subset == "enrl").sum())          # H9: personalised-track enrolment clips, not AEC test material
+    df = df[df.subset != "enrl"]
     rows, bad = [], []
     for (sub, pid), g in df.groupby(["subset", "pair_id"]):
         r = {k: v for k, v in zip(g.role, g.path)}
@@ -324,7 +332,7 @@ def load_pairs(data, name):
             bad.append((sub, pid))
             continue
         rows.append(dict(set=name, subset=sub, pair=f"{sub}/{pid}", lpb=f"{data}/{name}/{r['lpb']}", mic=f"{data}/{name}/{r['mic']}"))
-    return rows, bad
+    return rows, bad, skipped
 
 
 def noise_levels(rows_by_set):
@@ -412,13 +420,15 @@ def make_report(r, lat, info, noise_lines, meta):
     else:
         P("\nNote: this CSV has no m2 columns (an older run): the echo measure below is the whole-portion ERLE, as before.")
     verdict = []
-    for s in ("H3", "H4"):
+    h8_m2, h8_ok = [], []
+    for s in ("H3", "H4", "H8", "H9"):
         for rate in RATES[s]:
             g = ok[(ok.set == s) & (ok.rate == rate)]
             if not len(g):
                 continue
             mos_gated = (s, rate) in GATED_MOS
             a13 = (s, rate) in A13_ROWS
+            h3 = SET_LABEL.get(s, "H-A3")
             if rate in ABS_RATES:
                 P(f"\n## {s} at {rate} Hz  (candidate only, absolute figures, report-only; the oracle is not run at this rate)\n")
                 for sub in SCEN_ORDER:
@@ -432,9 +442,9 @@ def make_report(r, lat, info, noise_lines, meta):
                 st = g[g.subset == "farend-singletalk"]
                 if len(st):
                     if has_m2:
-                        verdict.append(f"H-A3 ({s} {rate} Hz) M2: report-only, candidate median capped {st.m2cap_c.median():.2f} dB, uncapped {st.m2_c.median():.2f} dB")
-                    verdict.append(f"H-A3 ({s} {rate} Hz) whole-portion ERLE: report-only, candidate median {st.erle_c.median():.2f} dB")
-                verdict.append(f"H-A3 ({s} {rate} Hz) AECMOS ({MOS_MODEL[(s, rate)].split('_Stage')[0]}): report-only, absolute (see section above)")
+                        verdict.append(f"{h3} ({s} {rate} Hz) M2: report-only, candidate median capped {st.m2cap_c.median():.2f} dB, uncapped {st.m2_c.median():.2f} dB")
+                    verdict.append(f"{h3} ({s} {rate} Hz) whole-portion ERLE: report-only, candidate median {st.erle_c.median():.2f} dB")
+                verdict.append(f"{h3} ({s} {rate} Hz) AECMOS ({MOS_MODEL[(s, rate)].split('_Stage')[0]}): report-only, absolute (see section above)")
                 continue
             P(f"\n## {s} at {rate} Hz  (AECMOS {MOS_MODEL[(s, rate)].split('_Stage')[0]}: {'GATED' if mos_gated else 'report-only'}; {'M2' if has_m2 else 'ERLE'}: {'GATED' if (s, rate) in GATED_ERLE else 'report-only'})\n")
             lbs = {}
@@ -486,7 +496,7 @@ def make_report(r, lat, info, noise_lines, meta):
                 p1 = all(v >= b for v, b in lbs.values())
                 order = [("st", "echo"), ("dt", "combined"), ("dt", "other (guard)"), ("nst", "other")]
                 detail = ", ".join(f"{k[0]} {k[1]} lb {lbs[k][0]:+.4f}" for k in order if k in lbs)
-                nm = "H-A1" if mos_gated else "A13 H-A1"
+                nm = (SET_LABEL[s] + " H-A1") if s in SET_LABEL else ("H-A1" if mos_gated else "A13 H-A1")
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p1 else 'FAIL'}  [{detail}]{inval}")
             st = g[g.subset == "farend-singletalk"]
             if len(st):
@@ -499,13 +509,21 @@ def make_report(r, lat, info, noise_lines, meta):
                 p2 = mc >= mo - 3.0
                 nm = "H-A2" if s == "H3" else "H-A3 (16/8 kHz row vs oracle)"
                 gated = (s, rate) in GATED_ERLE
-                verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
-                               f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
-                if a13:
-                    verdict.append(f"A13 H-A2 ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
-                                   f"difference {mc - mo:+.2f} dB, bound -3]  (section 3i A13 view)")
+                if s == "H8":              # H-A4's H-A2 part: one verdict over the 16 and 8 kHz rows (both gated), emitted below
+                    h8_m2.append(f"{rate} Hz {'pass' if p2 else 'fail'}: {what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, difference {mc - mo:+.2f} dB")
+                    h8_ok.append(p2)
+                else:
+                    if s == "H9":
+                        nm = "H-A5 H-A2"
+                    verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
+                                   f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
+                    if a13:
+                        verdict.append(f"A13 H-A2 ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
+                                       f"difference {mc - mo:+.2f} dB, bound -3]  (section 3i A13 view)")
             if not mos_gated:
                 verdict.append(f"AECMOS ({s} {rate} Hz): report-only")
+        if s == "H8" and h8_ok:
+            verdict.append(f"H-A4 H-A2 (H8 16000/8000 Hz): {'PASS' if all(h8_ok) else 'FAIL'}  [{'; '.join(h8_m2)}; bound -3]")
     P("\n## Verdicts\n")
     for v in verdict:
         P("- " + v)
@@ -546,11 +564,12 @@ def cmd_score(a):
     sets = a.sets.split(",")
     rows_by_set, meta = {}, []
     for s in sets:
-        rows, bad = load_pairs(data, s)
+        rows, bad, skipped = load_pairs(data, s)
         if a.limit:
             rows = rows[::max(1, len(rows) // a.limit)][:a.limit]
         rows_by_set[s] = rows
-        meta.append(f"- {s}: {len(rows)} pairs ({len(bad)} unpaired or unknown-scenario entries skipped: {bad[:5]})")
+        meta.append(f"- {s}: {len(rows)} pairs ({len(bad)} unpaired or unknown-scenario entries skipped: {bad[:5]})"
+                    + (f"; {skipped} enrl (enrolment) index entries skipped explicitly" if skipped else ""))
     # amendment 2 item 5: noise level of the far-end single-talk clips, from the input only, before any output is scored
     noise_lines, noise = noise_levels(rows_by_set)
     print("\n".join(noise_lines), flush=True)

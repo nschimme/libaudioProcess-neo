@@ -815,6 +815,9 @@ Reading: the only failure is the H4 near-speech guard, the deviation named in th
 **Maintainer's decision (2026-12-04, after variant 4):** variant 4 is the build that met the condition of the decision after variant 2 (fails only
 the H4 near-speech guard), so it is scored once on H8 (H-A4) and H9 (H-A5) with that named deviation. The guard's figure is reported on H8 and H9 as
 well. The scorer is first extended to read H8 and H9 and validated on synthetic data only, and that change is committed before any H8/H9 audio is processed.
+Scorer for H8/H9: `scripts/score_holdout_aec.py` SHA-256 `1f232073...7927` (`--sets H8,H9`; H8 like H3, H9 like H4; H9's enrolment clips skipped;
+H3/H4 reports byte-identical to the previous version). Validated on synthetic 16 and 48 kHz sets only: the oracle against itself passes with all
+lower bounds +0.0000, two runs give byte-identical results, an unprocessed microphone fails every gated clause.
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

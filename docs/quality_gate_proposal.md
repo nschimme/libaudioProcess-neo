@@ -812,6 +812,9 @@ a rule fixed before those results. Same harness, scorer and oracle as variants 2
 
 Report-only AECMOS at 16 kHz (oracle / variant 4): segment A echo 4.34 / 4.50; segment B echo 4.24 / 4.33, other 1.62 / 1.80; segment D other 2.61 / 2.59.
 Reading: the only failure is the H4 near-speech guard, the deviation named in the maintainer's decision after variant 2.
+**Maintainer's decision (2026-12-04, after variant 4):** variant 4 is the build that met the condition of the decision after variant 2 (fails only
+the H4 near-speech guard), so it is scored once on H8 (H-A4) and H9 (H-A5) with that named deviation. The guard's figure is reported on H8 and H9 as
+well. The scorer is first extended to read H8 and H9 and validated on synthetic data only, and that change is committed before any H8/H9 audio is processed.
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

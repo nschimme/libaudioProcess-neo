@@ -506,7 +506,7 @@ may use all of them. Reason: on 50 clips the double-talk lower bounds cannot res
 (-0.050) by four times that. Counted runs are unchanged (full harness grid plus A13/A14 on the full sets, at most 12, each listed in §6); H8 and H9
 stay sealed and remain the only evidence.
 
-**After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
+**After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant. (Done 2026-12-04 for `ac085b4`: H8 and H9 are SPENT; result in §6.)
 
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
@@ -818,6 +818,26 @@ well. The scorer is first extended to read H8 and H9 and validated on synthetic 
 Scorer for H8/H9: `scripts/score_holdout_aec.py` SHA-256 `1f232073...7927` (`--sets H8,H9`; H8 like H3, H9 like H4; H9's enrolment clips skipped;
 H3/H4 reports byte-identical to the previous version). Validated on synthetic 16 and 48 kHz sets only: the oracle against itself passes with all
 lower bounds +0.0000, two runs give byte-identical results, an unprocessed microphone fails every gated clause.
+
+### AEC round 2, held-out result: variant 4 `ac085b4` on H8 and H9 (scored once, 2026-12-04; both sets now SPENT)
+Scorer `1f232073...7927` at `ffd1002`; the binaries of counted run 4; pinned processed hashes of H8 and H9 checked before the run; one run, no failures.
+H8: 500 pairs (dt 200, st 200, nst 100). H9: 800 pairs (dt 300, st 300, nst 200; 800 enrolment clips skipped).
+
+| Gate | Result |
+|---|---|
+| H-A4 H-A1 (H8, 16 kHz) | **PASS**: st echo +0.243 [lb +0.164]; dt combined +0.003 [lb -0.027]; dt other +0.147 [lb +0.093]; nst other -0.007 [lb -0.014] (dt echo alone -0.141, reported) |
+| H-A4 H-A2 (H8, 16 and 8 kHz) | **PASS**: capped M2 medians 36.0 against 36.0 at both rates (per-file delta -3.4 and -3.9 dB; whole-portion ERLE, report-only, 19.9 against 22.1 and 20.1 against 24.1 dB) |
+| H-A5 H-A1 (H9 resampled to 16 kHz) | FAIL on the near-speech guard only: **dt other -0.086 [lb -0.180] against -0.15** (the named deviation); st echo +0.713 [lb +0.580]; dt combined +0.115 [lb +0.079]; nst other +0.148 [lb +0.085]; dt echo +0.315 (reported) |
+| H-A5 H-A2 (H9, 16 kHz) | **PASS**: capped M2 median 36.0 against the oracle's 17.0 (+19.0 dB; per-file delta +2.3 dB; whole-portion ERLE 9.3 against 5.7 dB) |
+| Report-only | H9 8 kHz M2 36.0 against 36.0. H9 at 48 and 32 kHz (candidate only; the oracle writes uninitialised memory there): st echo DMOS 3.35 / 3.36, dt echo 3.30 / 3.39, dt other 3.16 / 3.11, nst other 3.22 / 3.13; M2 median 2.7 / 6.3 dB, whole-portion ERLE 1.2 / 1.5 dB |
+
+**Verdict.** Under the maintainer's decisions after variants 2 and 4, round 2 passes with one named deviation: the double-talk near-speech guard
+(dt other alone), which fails on H4 (development) and H9 (held-out) and passes on H3 and H8. On every other gated clause of H8 and H9 the build is
+at or above the oracle, and clearly above it on far-end echo (H8 +0.24, H9 +0.71 DMOS) and on H9's echo removal. With footprint (heap 245 KB against
+329 KB, stack 5 KB against 18 KB) and cycles (0.91 x at 16 kHz, 0.78 x at 8 kHz) it beats the oracle except on near speech in double talk on
+devices where the oracle's linear filter does not converge (H4, H9), where it trades near speech for echo removal.
+Known gap, report-only: at 48 and 32 kHz the build removes little echo on H9 (M2 median 2.7 / 6.3 dB). The oracle does not work at those rates at
+all (§4.6 item 15), so nothing ships worse, but those rates are not yet a quality claim.
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

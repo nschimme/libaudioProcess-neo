@@ -341,6 +341,67 @@ development output identical. The flag is checked on the oracle against itself a
 offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
 result may change a constant. A failure is reported, and a fix needs fresh held-out data.
 
+## 3i. AEC round 2 development rule (written 2026-12-03, before any build of this round is scored and before the harness is changed)
+**Why a second round.** V8 failed H-A1 on H3 (§6). The cause was a start-up gate that never released (architecture doc §4.6 item 16).
+Its fix (`fde2665`) shows that V8's H-A2 pass came from the same defect. With the gate released, the median ERLE on the H3 far-end single-talk
+clips is 7.0 dB, against the oracle's 13.3. The §3h harness passed V8 for two reasons: its far end was digitally silent whenever no echo
+was wanted, and its microphone noise was 20-25 dB below real levels. Goal of this round: on real recordings, cancel echo at least as well
+as the oracle (H-A2) without degrading the near speaker (H-A1), and keep every §3h gate that V8 passed. Baseline (row 0, not counted):
+`fde2665`. V8 (`19f87dd`) and the oracle `475278e` are reported beside it.
+
+**Data (development).** (1) The §3h synthetic harness (TCD development speakers FA and MK only), changed as below. (2) **Real recordings,
+development use:** H3 and H4. Both are spent (§6), so they may now choose constants, and from here on they are development data, never
+evidence. (3) The TCD test half (FG, ML) is spent; it is not used for scoring. **Sealed:** the two fresh held-out sets H8 and H9 below.
+
+**Harness changes (one dated amendment of `scripts/aec_harness.py`, hash entered here before row 0 is scored; the oracle, row 0 and V8
+are scored under it).**
+1. *Loopback floor.* Every stream's far signal carries a floor of pink noise (1/f, 100 Hz-0.45 fs) at -55 dBFS, seeded per instance, through
+   the whole stream, including the near-only segment D. It goes through the echo path like the rest of the far signal.
+2. *Real microphone noise.* The noisy run uses pink microphone noise at -45 dBFS (the H3/H4 far-end clips sit at -46 to -40 dBFS) in
+   place of white noise at -65 dBFS. The noise-free run of amendment 2 (§3h) is unchanged and still carries A1, A2, A4, A6 and A7.
+   A3 and A5 use the noisy run, with the echo-free microphone signal as the Zimtohrli reference.
+3. *No-echo loopback streams (new, gated by A11).* Near speech only (the D-type near speaker, 20 s), microphone noise as in item 2, and a
+   far signal that never reaches the microphone: (i) pink noise at -55 dBFS; (ii) unrelated speech of the other development speaker at
+   -45 dBFS; (iii) the harmonic "music" stimulus of A8, gated 0.8 s on and 0.4 s off, at -40 dBFS. All three at 16 and 8 kHz, 4 instances each.
+4. *Low-level echo streams (new, gated by A12).* The 60 ms grid cell with the far signal at -45 dBFS instead of -25 dBFS (coupling -6 dB,
+   echo about -51 dBFS), at 16 and 8 kHz, 8 instances. Echo measures come from the noise-free run, as for A1: with -45 dBFS microphone noise,
+   a noisy-run ERLE would measure the noise, not the echo. Without these streams, a build could pass A11 simply by not cancelling quiet echo.
+5. *AECMOS on the harness (report-only).* AECMOS (16 kHz model) on segments A, B and D and on the no-echo streams, at 16 kHz. Report-only,
+   because the harness is synthetic. The real-recording gate (A13) carries the AECMOS check instead.
+
+**Criteria.** A1-A10 of §3h (with amendments 1 and 2) apply as written, on the changed harness. In addition:
+
+| # | Criterion |
+|---|---|
+| A11 | No-echo loopback, every stream: output level against the microphone within ±0.5 dB from 1.0 s to the end, and within ±1.0 dB over the whole stream. The mean Zimtohrli delta against the oracle (reference: the microphone signal) is ≥ -0.05 per rate. Unit test `test_aec_no_echo_loopback` passes unchanged |
+| A12 | Low-level echo: per rate, median steady ERLE (noise-free run) ≥ the oracle's median - 3 dB |
+| A13 | Real recordings, development: H-A1 and H-A2 of §3e as written, on H3 at 16 kHz, and H-A2 on H3 at 8 kHz, with the scorer `scripts/score_holdout_aec.py` unchanged. Also H-A1 and H-A2 on H4 resampled to 16 kHz. H4 at 48 and 32 kHz stays report-only (§3e amendment) |
+| A14 | Near-end level on real recordings: on the H3 near-end single-talk clips at 16 kHz, the median output-minus-microphone level is ≥ -0.2 dB, and no more than 2 % of the clips are below -3 dB |
+
+A13 and A14 use development data that has already been seen. A pass there is necessary but is not evidence; evidence comes only from H8 and H9.
+A14's bounds were set after the figures for `fde2665` were known (median -0.03 dB; 1 of 200 clips below -3 dB; oracle -0.01 dB, none below -1 dB).
+
+**Budget and choice.** As in §3h: at most 12 variants are scored on the full harness plus A13/A14, and each is counted and listed in §6
+("AEC round 2" table). Exploratory runs (single instances, or a subset of H3 or H4 of at most 50 clips per scenario) go in the round
+ledger and are not counted. Choice: among the variants that pass A1-A14, the one with the highest H3 16 kHz median ERLE delta against the
+oracle; ties go to fewer cycles. If none passes, the round is reported as negative with the failing criteria, and H8/H9 stay sealed
+unless the maintainer accepts named deviations.
+
+**Fresh held-out sets (sealed before variant 1 is scored; pinned in `scripts/holdout_manifest.json` before any download).**
+- **H8:** AEC Challenge ICASSP 2021 blind test set (16 kHz, real devices).
+- **H9:** AEC Challenge ICASSP 2023 blind test set (48 kHz).
+
+Neither set has been used by this project. Before they are sealed, the file names are checked against H3 and H4, and a clip that appears
+in either is dropped (the count is reported). If a set cannot be obtained, its replacement is chosen by the same rule, a public AEC set
+with real loopback recordings not used here, before any audio of it is processed.
+
+| # | Criterion |
+|---|---|
+| H-A4 | H8: H-A1 at 16 kHz and H-A2 at 16 and 8 kHz, as in §3e |
+| H-A5 | H9 resampled to 16 kHz: H-A1 and H-A2. At 48 and 32 kHz, absolute figures are report-only, as in the §3e amendment (oracle defect, §4.6 item 15) |
+
+**After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

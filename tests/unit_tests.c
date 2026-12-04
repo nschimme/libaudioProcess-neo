@@ -1384,6 +1384,71 @@ static void test_aec_delay_paths(void)
 	printf("  -> PASS\n");
 }
 
+/* Test 10c: the AEC does not diverge on a harmonic far end. A voiced-speech-like
+ * signal (harmonics 1/k up to 0.45 fs of a pitch moving 100-160 Hz over 3 s,
+ * gated 0.8 s on / 0.4 s off, about -25 dBFS) and a pure delayed echo (0.5 x,
+ * 60 ms, no noise) is the stimulus on which an unguarded fast adaptive
+ * filter drifts and amplifies the microphone signal. */
+static void test_aec_divergence_harmonic(void)
+{
+	printf("Running test_aec_divergence_harmonic...\n");
+	const int rate = 16000, n = rate * 12, d = rate * 60 / 1000;
+	int16_t *far = malloc(n * sizeof(int16_t));
+	int16_t *mic = malloc(n * sizeof(int16_t));
+	int16_t *out = malloc(n * sizeof(int16_t));
+	double *raw = malloc(n * sizeof(double));
+	double ph = 0.0, esum = 0.0;
+	long nact = 0;
+	for (int i = 0; i < n; i++) {
+		double t = (double)i / rate;
+		double f0 = 130.0 + 30.0 * sin(2.0 * M_PI * t / 3.0);
+		ph += 2.0 * M_PI * f0 / rate;
+		double s = 0.0;
+		for (int k = 1; k * f0 < 0.45 * rate; k++)
+			s += sin(k * ph) / k;
+		int on = fmod(t, 1.2) < 0.8;
+		raw[i] = on ? s : 0.0;
+		if (on) { esum += s * s; nact++; }
+	}
+	double scale = 32768.0 * pow(10.0, -25.0 / 20.0) / sqrt(esum / nact);
+	for (int i = 0; i < n; i++)
+		far[i] = (int16_t)lrint(raw[i] * scale);
+	for (int i = 0; i < n; i++)
+		mic[i] = (int16_t)(i >= d ? 0.5 * far[i - d] : 0.0);
+	memcpy(out, mic, n * sizeof(int16_t));
+	struct aec_handle *h = (struct aec_handle *)audio_process_aec_create(rate, NULL);
+	for (int f = 0; f + 2 <= n / 160; f += 2) {
+		struct aec_frame frm = { .far = far + f * 160, .near = out + f * 160, .num_bytes = 640 };
+		audio_process_aec_process(h, &frm);
+	}
+	audio_process_aec_free(h);
+
+	/* (a) no 500 ms window of output energy more than 1 dB above the microphone */
+	double worst = -1e9;
+	for (int w = 0; w + 8000 <= n; w += 8000) {
+		double em = 1.0, eo = 1.0;
+		for (int i = w; i < w + 8000; i++) {
+			em += (double)mic[i] * mic[i] / 8000.0;
+			eo += (double)out[i] * out[i] / 8000.0;
+		}
+		double r = 10.0 * log10(eo / em);
+		if (r > worst) worst = r;
+	}
+	ASSERT_TRUE(worst <= 1.0, "AEC output never exceeds the microphone energy by more than 1 dB in a 500 ms window (harmonic far end)");
+
+	/* (b) steady ERLE over the last 4 s */
+	double em = 0.0, eo = 0.0;
+	for (int i = n - 4 * rate; i < n; i++) {
+		em += (double)mic[i] * mic[i];
+		eo += (double)out[i] * out[i];
+	}
+	em /= 4.0 * rate; eo /= 4.0 * rate;
+	double erle = 10.0 * log10(em / (eo > 1.0 ? eo : 1.0));
+	ASSERT_TRUE(erle >= 20.0, "AEC steady ERLE >= 20 dB on a harmonic far end");
+	free(far); free(mic); free(out); free(raw);
+	printf("  -> PASS (worst window %+.1f dB, steady ERLE %.1f dB)\n", worst, erle);
+}
+
 /* Test 11: Real-valued FFT / IFFT Roundtrip & Energy Conservation */
 static void test_fft_guardrails(void)
 {
@@ -1494,6 +1559,7 @@ int main(void)
 
 	test_aec_guardrails();
 	test_aec_delay_paths();
+	test_aec_divergence_harmonic();
 	record_quality_gate("AEC", "Echo Return Loss (ERLE)", "> 6.0 dB", "> 130 dB", "PASS");
 
 	test_fft_guardrails();

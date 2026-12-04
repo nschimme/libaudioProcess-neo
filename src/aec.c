@@ -10,6 +10,9 @@
 #include "config.h"
 #include "fft.h"
 #include "util.h"
+#ifdef AEC_DIAG
+#include <stdio.h>
+#endif
 
 /*
  * Modern Clean-Room C11 Partitioned Block Frequency-Domain Adaptive Filter (PBFDAF)
@@ -32,7 +35,9 @@
 #define AEC_MAX_BINS        (AEC_MAX_FFT_LEN / 2 + 1)  /* 129 bins */
 #define AEC_NUM_PARTITIONS  32
 #define AEC_MAX_DELAY_SAMP  4800                       /* Up to 100ms at 48kHz */
-#define AEC_FIFO_SIZE       4096                       /* Ample headroom for framing */
+#define AEC_FIFO_SIZE       4096
+#define AEC_LAG_RING        128
+#define AEC_LAG_BANDS      8                       /* Ample headroom for framing */
 #ifndef AEC_TRACK_PEAKY
 #define AEC_TRACK_PEAKY     0.85f /* a bin holding more of the far-end power than this is a tone (speech: median 0.3, p99 0.75) */
 #endif
@@ -57,11 +62,28 @@
 #ifndef AEC_TRACK_KEEP
 #define AEC_TRACK_KEEP      3     /* partitions of lead kept in front of the echo peak */
 #endif
+#define AEC_LAG_WIN         12      /* far-active blocks a challenger lag must lead */
+#define AEC_LAG_MARGIN      0.05f   /* by this much correlation */
 #ifndef AEC_MU0
 #define AEC_MU0             0.4f
 #endif
 #ifndef AEC_MU_MIN
 #define AEC_MU_MIN          0.3f
+#endif
+#ifndef AEC_FLOOR_M0
+#define AEC_FLOOR_M0        0.15f
+#endif
+#ifndef AEC_FLOOR_M1
+#define AEC_FLOOR_M1        0.001f
+#endif
+#ifndef AEC_FLOOR_M2
+#define AEC_FLOOR_M2        0.0003f
+#endif
+#ifndef AEC_MU0_8K
+#define AEC_MU0_8K          0.6f
+#endif
+#ifndef AEC_MU_MIN_8K
+#define AEC_MU_MIN_8K       0.45f
 #endif
 #ifndef AEC_MU_DECAY
 #define AEC_MU_DECAY        0.9995f
@@ -113,6 +135,37 @@ struct aec_state {
 	float W_re[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
 	float W_im[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
 
+	/* Foreground filter (never adapts; produces the output) */
+	float Wf_re[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
+	float Wf_im[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
+	float Sf, Sb, Sd;         /* smoothed block energies: foreground, background, near */
+	int   better_count;       /* consecutive far-active blocks with Sb < 0.7 Sf */
+	int   div_count;          /* consecutive far-active blocks with Sf > 2 Sd */
+	int   since_reset;        /* blocks since the last background reset */       /* consecutive far-active blocks with Sb > 2 Sf */
+	int   lag_once;           /* a lag has been accepted at least once */
+	int   lag_hold;           /* blocks left in the settling window after the accepted lag changed */
+	float Sxx[AEC_MAX_BINS];
+	float Sxd_re[AEC_MAX_BINS], Sxd_im[AEC_MAX_BINS];
+	float Sdy_re[AEC_MAX_BINS], Sdy_im[AEC_MAX_BINS];
+
+	/* independent delay estimate (band-energy correlation of near against past raw far blocks) */
+	int   raw_T;                                  /* ring index of the far sample aligned with near_block[0] */
+	float nf_hist[AEC_LAG_RING][AEC_LAG_BANDS];   /* mean-removed log band energies of raw far blocks */
+	int   hist_pos;
+	float mean_f[AEC_LAG_BANDS], mean_n[AEC_LAG_BANDS];
+	float Clag[AEC_LAG_RING];
+	int   lag_half;                               /* +1 / -1: neighbouring lag with the higher correlation */
+	float Sxx2[AEC_MAX_BINS];
+	float Sxd2_re[AEC_MAX_BINS], Sxd2_im[AEC_MAX_BINS];
+	float mu0;
+	int   mu_hold;                                /* blocks left at the initial step after an echo-path change */
+	int   lag_best;                               /* blocks, 0 when not accepted */
+	int   lag_ok;
+	int   lag_acc;                                /* accepted lag (blocks), -1 when none */
+	int   lag_cand;                               /* challenger lag */
+	int   lag_win;                                /* consecutive far-active blocks the challenger has won */
+	int   conv_once;                              /* the foreground has cancelled 10 dB at least once */
+
 	/* Power spectral density tracking */
 	float power_X[AEC_MAX_BINS];               /* smoothed far-end power per bin */
 	float echo_pwr_smooth;
@@ -133,13 +186,38 @@ struct aec_state {
 	int   restrain_bin_end;
 	float restrain_factor;
 
-	/* DTD state */
-	int   dtd_hangover;
-	bool  dtd_active;
+	/* Residual-echo estimate and coherence suppressor state */
+	float mPe[AEC_MAX_BINS];
+	float mPy[AEC_MAX_BINS];
+	float Rey, Ryy, eta;
+	float Sdd[AEC_MAX_BINS], See[AEC_MAX_BINS], Syy[AEC_MAX_BINS];
+	float Sde_re[AEC_MAX_BINS], Sde_im[AEC_MAX_BINS];
+	int   far_hang;
 
 	/* Gains */
 	float far_gain;
 	float near_gain;
+	/* per-block scratch, kept here so that the process call stays small on the stack */
+	struct {
+		float x_time[AEC_MAX_FFT_LEN], y_time[AEC_MAX_FFT_LEN], yf_time[AEC_MAX_FFT_LEN];
+		float eb_time[AEC_MAX_FFT_LEN], d_time[AEC_MAX_FFT_LEN], yl_time[AEC_MAX_FFT_LEN];
+		float e_time[AEC_MAX_FFT_LEN], w_time[AEC_MAX_FFT_LEN], ft[AEC_MAX_FFT_LEN];
+		float e_linear[AEC_MAX_BLOCK_LEN], blk[AEC_MAX_BLOCK_LEN];
+		float Y_re[AEC_MAX_BINS], Y_im[AEC_MAX_BINS], Yf_re[AEC_MAX_BINS], Yf_im[AEC_MAX_BINS];
+		float D_re[AEC_MAX_BINS], D_im[AEC_MAX_BINS], E_re[AEC_MAX_BINS], E_im[AEC_MAX_BINS];
+		float H_re[AEC_MAX_BINS], H_im[AEC_MAX_BINS], Pe[AEC_MAX_BINS], Py[AEC_MAX_BINS];
+		float step_bins[AEC_MAX_BINS], Eb_re[AEC_MAX_BINS], Eb_im[AEC_MAX_BINS];
+		float c_dy[AEC_MAX_BINS], R[AEC_MAX_BINS], c_xd[AEC_MAX_BINS];
+		float Xa_re[AEC_MAX_BINS], Xa_im[AEC_MAX_BINS], Xb_re[AEC_MAX_BINS], Xb_im[AEC_MAX_BINS];
+		float F_re[AEC_MAX_BINS], F_im[AEC_MAX_BINS];
+	} sc;
+#ifdef AEC_DIAG
+	FILE *dg, *dg2;
+	long  dg_blk;
+	float dg_cmax, dg_gmean;
+	int   dg_copy, dg_reset;
+	float dg_cde, dg_cxd, dg_hard;
+#endif
 };
 
 
@@ -180,6 +258,105 @@ static inline void split_complex_gradient_update(float *__restrict__ w_re,
 	}
 }
 
+/* Mean-removed log energies of AEC_LAG_BANDS equal-width bands over bins 1..K-1 */
+static void aec_band_log(const float *re, const float *im, int K, float *out)
+{
+	const int per = (K - 1) / AEC_LAG_BANDS;
+	for (int b = 0; b < AEC_LAG_BANDS; b++) {
+		float e = 0.0f;
+		for (int k = 1 + b * per; k < 1 + (b + 1) * per; k++)
+			e += re[k] * re[k] + im[k] * im[k];
+		out[b] = logf(e + 1.0f);
+	}
+}
+
+static void aec_far_block(const struct aec_state *st, int lag_samples, float *dst)
+{
+	const int L = st->block_len;
+	int start = st->raw_T - lag_samples;
+	while (start < 0)
+		start += AEC_MAX_DELAY_SAMP;
+	for (int i = 0; i < L; i++) {
+		int idx = start + i;
+		if (idx >= AEC_MAX_DELAY_SAMP)
+			idx -= AEC_MAX_DELAY_SAMP;
+		dst[i] = st->far_delay_buf[idx];
+	}
+}
+
+/* Updates the lag correlations; sets st->lag_best / st->lag_ok */
+static void aec_delay_estimate(struct aec_state *st, const float *D_re, const float *D_im, bool far_active)
+{
+	const int L = st->block_len, N = st->fft_len, K = st->num_bins;
+	float *const blk = st->sc.blk, *const ft = st->sc.ft;
+	float *const F_re = st->sc.F_re, *const F_im = st->sc.F_im;
+	memset(ft, 0, AEC_MAX_FFT_LEN * sizeof(float));
+	float lf[AEC_LAG_BANDS], ln[AEC_LAG_BANDS];
+	const float dur = (float)L / (float)st->sample_rate / 0.004f;
+	const float am = powf(0.98f, dur);
+	const float a = powf(0.95f, dur);
+	int nlag = (AEC_MAX_DELAY_SAMP - 2 * L - st->samples_10ms) / L - 1;
+
+	if (nlag > AEC_LAG_RING - 1)
+		nlag = AEC_LAG_RING - 1;
+	aec_far_block(st, 0, blk);
+	memcpy(ft + L, blk, L * sizeof(float));
+	audio_process_rdft_forward(N, ft, F_re, F_im);
+	aec_band_log(F_re, F_im, K, lf);
+	aec_band_log(D_re, D_im, K, ln);
+
+	st->hist_pos = (st->hist_pos + 1) % AEC_LAG_RING;
+	for (int b = 0; b < AEC_LAG_BANDS; b++) {
+		st->mean_f[b] += (1.0f - am) * (lf[b] - st->mean_f[b]);
+		st->mean_n[b] += (1.0f - am) * (ln[b] - st->mean_n[b]);
+		st->nf_hist[st->hist_pos][b] = lf[b] - st->mean_f[b];
+		ln[b] -= st->mean_n[b];
+	}
+	if (!far_active)
+		return;
+
+	float cmax = -2.0f;
+	int pbest = 0;
+	for (int q = 0; q <= nlag; q++) {
+		const float *nf = st->nf_hist[(st->hist_pos - q + AEC_LAG_RING) % AEC_LAG_RING];
+		float acc = 0.0f;
+		for (int b = 0; b < AEC_LAG_BANDS; b++)
+			acc += nf[b] * ln[b] / (fabsf(nf[b]) * fabsf(ln[b]) + 1e-3f);
+		acc /= (float)AEC_LAG_BANDS;
+		st->Clag[q] = a * st->Clag[q] + (1.0f - a) * acc;
+		if (st->Clag[q] > cmax) { cmax = st->Clag[q]; pbest = q; }
+	}
+	/* hysteresis: a challenger lag replaces the accepted one only after it has led by 0.05 for 12 far-active blocks */
+	if (st->lag_acc < 0) {
+		if (cmax > 0.3f)
+			st->lag_acc = pbest;
+	} else if (pbest != st->lag_acc && st->Clag[pbest] > st->Clag[st->lag_acc] + AEC_LAG_MARGIN) {
+		if (pbest == st->lag_cand) {
+			if (++st->lag_win >= AEC_LAG_WIN) {
+				st->lag_acc = pbest;
+				st->lag_win = 0;
+			}
+		} else {
+			st->lag_cand = pbest;
+			st->lag_win = 1;
+		}
+	} else {
+		st->lag_win = 0;
+	}
+	if (st->lag_acc >= 0)
+		pbest = st->lag_acc;
+	st->lag_best = pbest;
+	st->lag_ok = cmax > 0.3f;
+	{
+		float lo = pbest > 0 ? st->Clag[pbest - 1] : -9.0f;
+		float hi = pbest < nlag ? st->Clag[pbest + 1] : -9.0f;
+		st->lag_half = hi >= lo ? 1 : -1;
+	}
+#ifdef AEC_DIAG
+	st->dg_cmax = cmax;
+#endif
+}
+
 static void pbfdaf_process_block(struct aec_state *st,
 				 const float *far_block,
 				 const float *near_block,
@@ -191,7 +368,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 	const int P = st->num_partitions;
 
 	/* 1. Build extended far-end frame [x_old, x_new] and compute direct split RDFT */
-	float x_time[AEC_MAX_FFT_LEN];
+	float *const x_time = st->sc.x_time;
 	memcpy(x_time, st->x_old, L * sizeof(float));
 	memcpy(x_time + L, far_block, L * sizeof(float));
 	memcpy(st->x_old, far_block, L * sizeof(float));
@@ -199,46 +376,62 @@ static void pbfdaf_process_block(struct aec_state *st,
 	st->x_pos = (st->x_pos - 1 + P) % P;
 	audio_process_rdft_forward(N, x_time, st->X_re[st->x_pos], st->X_im[st->x_pos]);
 
-	/* 2. Frequency-domain convolution across all partitions: Y(k) = sum_p W_p(k) * X_{x_pos + p}(k) */
-	float Y_re[AEC_MAX_BINS] = {0};
-	float Y_im[AEC_MAX_BINS] = {0};
+	/* 2. Frequency-domain convolution, background (Wb) and foreground (Wf) */
+	float *const Y_re = st->sc.Y_re, *const Y_im = st->sc.Y_im;
+	float *const Yf_re = st->sc.Yf_re, *const Yf_im = st->sc.Yf_im;
+	memset(Y_re, 0, AEC_MAX_BINS * sizeof(float));
+	memset(Y_im, 0, AEC_MAX_BINS * sizeof(float));
+	memset(Yf_re, 0, AEC_MAX_BINS * sizeof(float));
+	memset(Yf_im, 0, AEC_MAX_BINS * sizeof(float));
 
 	for (int p = 0; p < P; p++) {
 		int idx = (st->x_pos + p) % P;
 		split_complex_mul_add(Y_re, Y_im,
 				      st->X_re[idx], st->X_im[idx],
 				      st->W_re[p], st->W_im[p], K);
+		split_complex_mul_add(Yf_re, Yf_im,
+				      st->X_re[idx], st->X_im[idx],
+				      st->Wf_re[p], st->Wf_im[p], K);
 	}
 
-	/* 3. Inverse transform of estimated echo Y directly to time domain */
-	float y_time[AEC_MAX_FFT_LEN];
+	/* 3. Inverse transforms of both echo estimates */
+	float *const y_time = st->sc.y_time;
+	float *const yf_time = st->sc.yf_time;
 	audio_process_rdft_inverse(N, Y_re, Y_im, y_time);
+	audio_process_rdft_inverse(N, Yf_re, Yf_im, yf_time);
 
 	const float ifft_scale = 2.0f / (float)N;
 	#pragma GCC ivdep
 	for (int i = 0; i < N; i++) {
 		y_time[i] *= ifft_scale;
+		yf_time[i] *= ifft_scale;
 	}
 
-	/* Synthesized linear echo cancellation output in second half [L .. 2L - 1] */
-	float e_linear[AEC_MAX_BLOCK_LEN];
+	float *const e_linear = st->sc.e_linear;
+	float *const eb_time = st->sc.eb_time;
+	memset(eb_time, 0, AEC_MAX_FFT_LEN * sizeof(float));
 	float near_energy = 0.0f;
-	float echo_energy = 0.0f;
 	float far_energy = 0.0f;
-	float res_energy = 0.0f;
+	float res_energy = 0.0f;   /* background residual */
+	float ef_energy = 0.0f;    /* foreground residual */
 
 	#pragma GCC ivdep
 	for (int i = 0; i < L; i++) {
 		float d_val = near_block[i];
-		float y_val = y_time[L + i];
-		float e_val = d_val - y_val;
-		e_linear[i] = e_val;
-		res_energy += e_val * e_val;
-
+		float eb = d_val - y_time[L + i];
+		float ef = d_val - yf_time[L + i];
+		eb_time[L + i] = eb;
+		e_linear[i] = ef;
+		res_energy += eb * eb;
+		ef_energy += ef * ef;
 		near_energy += d_val * d_val;
-		echo_energy += y_val * y_val;
 		far_energy += far_block[i] * far_block[i];
 	}
+
+	/* output guard: a foreground that adds energy is bypassed */
+	const bool guard = ef_energy > 2.0f * near_energy;
+	if (guard)
+		memcpy(e_linear, near_block, L * sizeof(float));
 
 	/* 4. Power tracking & Double-Talk Detection (DTD) */
 	const float lambda = 0.90f;
@@ -253,40 +446,83 @@ static void pbfdaf_process_block(struct aec_state *st,
 
 	st->near_pwr_smooth = 0.8f * st->near_pwr_smooth + 0.2f * near_energy;
 	st->far_pwr_smooth = 0.8f * st->far_pwr_smooth + 0.2f * far_energy;
-	st->echo_pwr_smooth = 0.8f * st->echo_pwr_smooth + 0.2f * echo_energy;
 
-	bool double_talk = false;
-	if (st->near_pwr_smooth > 2.0f * st->far_pwr_smooth && st->near_pwr_smooth > 1e6f) {
-		st->dtd_hangover = 10;
-		double_talk = true;
-	} else if (st->dtd_hangover > 0) {
-		st->dtd_hangover--;
-		double_talk = true;
+	/* Matched-frame spectra: near D, linear residual E, linear echo estimate Yh */
+	float *const d_time = st->sc.d_time, *const yl_time = st->sc.yl_time, *const e_time = st->sc.e_time;
+	memset(d_time, 0, AEC_MAX_FFT_LEN * sizeof(float));
+	memset(yl_time, 0, AEC_MAX_FFT_LEN * sizeof(float));
+	memset(e_time, 0, AEC_MAX_FFT_LEN * sizeof(float));
+	memcpy(d_time + L, near_block, L * sizeof(float));
+	memcpy(e_time + L, e_linear, L * sizeof(float));
+	for (int i = 0; i < L; i++)
+		yl_time[L + i] = yf_time[L + i];
+
+	float *const D_re = st->sc.D_re, *const D_im = st->sc.D_im;
+	float *const E_re = st->sc.E_re, *const E_im = st->sc.E_im;
+	float *const H_re = st->sc.H_re, *const H_im = st->sc.H_im;
+	audio_process_rdft_forward(N, d_time, D_re, D_im);
+	audio_process_rdft_forward(N, e_time, E_re, E_im);
+	audio_process_rdft_forward(N, yl_time, H_re, H_im);
+
+	const float fs = (float)st->sample_rate;
+	const bool far_active = far_energy > st->far_pow_thd;
+	if (far_active)
+		st->far_hang = P;
+	else if (st->far_hang > 0)
+		st->far_hang--;
+
+	/* Leakage estimate eta (Valin 2007) */
+	float *const Pe = st->sc.Pe, *const Py = st->sc.Py;
+	float sumPe = 0.0f, sumPy = 0.0f, cov = 0.0f, var = 0.0f;
+	for (int k = 0; k < K; k++) {
+		Pe[k] = E_re[k] * E_re[k] + E_im[k] * E_im[k];
+		Py[k] = H_re[k] * H_re[k] + H_im[k] * H_im[k];
+		sumPe += Pe[k];
+		sumPy += Py[k];
+		float de = Pe[k] - st->mPe[k];
+		float dy = Py[k] - st->mPy[k];
+		cov += de * dy;
+		var += dy * dy;
+		st->mPe[k] += 0.05f * de;
+		st->mPy[k] += 0.05f * dy;
+	}
+	if (far_active) {
+		float ratio = sumPy / (sumPe + 1.0f);
+		float beta = 0.05f * ((float)L / fs) / 0.004f * (ratio < 1.0f ? ratio : 1.0f);
+		st->Rey = (1.0f - beta) * st->Rey + beta * cov;
+		st->Ryy = (1.0f - beta) * st->Ryy + beta * var;
+		float eta = st->Rey / (st->Ryy + 1e-9f);
+		if (!(eta >= 0.005f)) eta = 0.005f;
+		if (eta > 1.0f) eta = 1.0f;
+		st->eta = eta;
 	}
 
-	/* 5. Calculate step size per frequency bin */
-	float step_bins[AEC_MAX_BINS];
-	const float current_mu = (double_talk ? 0.0f : st->mu);
+	/* 5. Baseline per-bin step size (no double-talk detector) */
+	float *const step_bins = st->sc.step_bins;
 	const float reg = 1e4f * (float)N;
 
 	#pragma GCC ivdep
 	for (int k = 0; k < K; k++) {
-		float s = current_mu / (st->power_X[k] * (float)P + reg);
+		float s = st->mu / (st->power_X[k] * (float)P + reg);
 		step_bins[k] = (s > 0.4f) ? 0.4f : s;
 	}
 
-	/* 6. Filter adaptation in frequency domain with direct split RDFT */
-	float e_time[AEC_MAX_FFT_LEN] = {0};
-	memcpy(e_time + L, e_linear, L * sizeof(float));
+	/* two-path bookkeeping: block energies on a 4 ms scale */
+	{
+		const float a = powf(0.9f, ((float)L / (float)st->sample_rate) / 0.004f);
+		st->Sf = a * st->Sf + (1.0f - a) * ef_energy;
+		st->Sb = a * st->Sb + (1.0f - a) * res_energy;
+		st->Sd = a * st->Sd + (1.0f - a) * near_energy;
+	}
 
-	float E_re[AEC_MAX_BINS], E_im[AEC_MAX_BINS];
-	audio_process_rdft_forward(N, e_time, E_re, E_im);
-
-	if (!double_talk && far_energy > st->far_pow_thd) {
+	/* 6. Filter adaptation in frequency domain */
+	if (far_active) {
+		float *const Eb_re = st->sc.Eb_re, *const Eb_im = st->sc.Eb_im;
+		audio_process_rdft_forward(N, eb_time, Eb_re, Eb_im);
 		for (int p = 0; p < P; p++) {
 			int idx = (st->x_pos + p) % P;
 			split_complex_gradient_update(st->W_re[p], st->W_im[p],
-						      E_re, E_im,
+						      Eb_re, Eb_im,
 						      st->X_re[idx], st->X_im[idx],
 						      step_bins, K);
 		}
@@ -298,7 +534,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		{
 			int p = st->constrain_pos;
 			st->constrain_pos = (p + 1) % P;
-			float w_time[AEC_MAX_FFT_LEN];
+			float *const w_time = st->sc.w_time;
 			audio_process_rdft_inverse(N, st->W_re[p], st->W_im[p], w_time);
 
 			#pragma GCC ivdep
@@ -333,6 +569,8 @@ static void pbfdaf_process_block(struct aec_state *st,
 				st->delay_samples -= st->last_shift;
 				memset(st->W_re, 0, sizeof(st->W_re));
 				memset(st->W_im, 0, sizeof(st->W_im));
+				memset(st->Wf_re, 0, sizeof(st->Wf_re));
+				memset(st->Wf_im, 0, sizeof(st->Wf_im));
 				memset(st->X_re, 0, sizeof(st->X_re));
 				memset(st->X_im, 0, sizeof(st->X_im));
 				memset(st->x_old, 0, sizeof(st->x_old));
@@ -351,6 +589,8 @@ static void pbfdaf_process_block(struct aec_state *st,
 				st->delay_samples = st->delay_base;
 				memset(st->W_re, 0, sizeof(st->W_re));
 				memset(st->W_im, 0, sizeof(st->W_im));
+				memset(st->Wf_re, 0, sizeof(st->Wf_re));
+				memset(st->Wf_im, 0, sizeof(st->Wf_im));
 				memset(st->X_re, 0, sizeof(st->X_re));
 				memset(st->X_im, 0, sizeof(st->X_im));
 				memset(st->x_old, 0, sizeof(st->x_old));
@@ -394,10 +634,14 @@ static void pbfdaf_process_block(struct aec_state *st,
 						for (int p = 0; p + shift < P; p++) {
 							memcpy(st->W_re[p], st->W_re[p + shift], sizeof(st->W_re[p]));
 							memcpy(st->W_im[p], st->W_im[p + shift], sizeof(st->W_im[p]));
+							memcpy(st->Wf_re[p], st->Wf_re[p + shift], sizeof(st->Wf_re[p]));
+							memcpy(st->Wf_im[p], st->Wf_im[p + shift], sizeof(st->Wf_im[p]));
 						}
 						for (int p = P - shift; p < P; p++) {
 							memset(st->W_re[p], 0, sizeof(st->W_re[p]));
 							memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+							memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
+							memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
 						}
 						memset(st->X_re, 0, sizeof(st->X_re));
 						memset(st->X_im, 0, sizeof(st->X_im));
@@ -410,58 +654,246 @@ static void pbfdaf_process_block(struct aec_state *st,
 			}
 		}
 
-		if (st->mu > st->mu_min) {
+		if (collapsed && st->mu_hold == 0 && st->best_ratio > 10.0f) {
+			st->mu = st->mu0;
+			st->mu_hold = (int)(fs / (float)L);
+		}
+		if (st->mu_hold > 0)
+			st->mu_hold--;
+		else if (st->mu > st->mu_min) {
 			st->mu *= st->mu_decay;
 			if (st->mu < st->mu_min) st->mu = st->mu_min;
 		}
 	}
 
-	/* 7. Frequency-Domain Wiener Residual Echo Suppression & Band Restraint */
-	if (!double_talk && far_energy > st->far_pow_thd) {
-		float min_floor;
-		float oversub;
-		if (st->nlp_mode == 0) {
-			min_floor = 0.15f;
-			oversub = 1.0f;
-		} else if (st->nlp_mode == 1) {
-			min_floor = 0.03f;
-			oversub = 1.4f;
+	/* two-path switching */
+	if (far_active) {
+		/* the background is promoted when it is clearly better than the foreground */
+		if (st->Sb < 0.7f * st->Sf) {
+			if (++st->better_count >= 8) {
+				memcpy(st->Wf_re, st->W_re, sizeof(st->W_re));
+				memcpy(st->Wf_im, st->W_im, sizeof(st->W_im));
+				st->better_count = 0;
+#ifdef AEC_DIAG
+				st->dg_copy = 1;
+#endif
+			}
 		} else {
-			min_floor = 0.005f;
-			oversub = 2.0f;
+			st->better_count = 0;
 		}
-
-		if (st->safe_suppression > 0.0f && st->safe_suppression < 1.0f) {
-			min_floor *= st->safe_suppression;
+		/* a background that is much worse than a foreground that works is reset to it */
+		st->since_reset++;
+		if (st->Sb > 4.0f * st->Sf && st->Sf < st->Sd && st->since_reset >= 8) {
+			memcpy(st->W_re, st->Wf_re, sizeof(st->W_re));
+			memcpy(st->W_im, st->Wf_im, sizeof(st->W_im));
+			st->since_reset = 0;
+#ifdef AEC_DIAG
+			st->dg_reset = 1;
+#endif
 		}
+		/* sustained foreground divergence (single blocks are only bypassed above) */
+		if (st->Sf > 2.0f * st->Sd) {
+			if (++st->div_count >= 8) {
+				if (st->Sd > 4.0f * st->Sb) {
+					memcpy(st->Wf_re, st->W_re, sizeof(st->W_re));
+					memcpy(st->Wf_im, st->W_im, sizeof(st->W_im));
+				}
+				st->div_count = 0;
+			}
+		} else {
+			st->div_count = 0;
+		}
+	}
 
-		#pragma GCC ivdep
+	/* 7. Coherence / residual-echo suppressor */
+	{
+		const float a_s = expf(-(float)L / (fs * 0.025f));
+		const float eps = 1e-6f * (float)N * (float)N;
+		float *const c_dy = st->sc.c_dy;
+		float *const R = st->sc.R;
+
+		/* matched-frame far spectrum at the independently estimated lag */
+		float *const Xa_re = st->sc.Xa_re, *const Xa_im = st->sc.Xa_im;
+		float *const Xb_re = st->sc.Xb_re, *const Xb_im = st->sc.Xb_im;
+		memset(Xa_re, 0, AEC_MAX_BINS * sizeof(float));
+		memset(Xa_im, 0, AEC_MAX_BINS * sizeof(float));
+		memset(Xb_re, 0, AEC_MAX_BINS * sizeof(float));
+		memset(Xb_im, 0, AEC_MAX_BINS * sizeof(float));
+#ifndef AEC_NO_XD
+		aec_delay_estimate(st, D_re, D_im, far_active);
+		if (st->lag_ok && !st->lag_once) {
+			st->lag_once = 1;
+			st->lag_hold = (int)(0.25f * fs / (float)L);
+		} else if (st->lag_hold > 0) {
+			st->lag_hold--;
+		}
+		const bool lin10 = st->Sd > 100.0f && st->Sd >= 10.0f * st->Sf;
+		if (far_active && lin10)
+			st->conv_once = 1;   /* one-shot: the foreground has cancelled 10 dB */
+		if (st->lag_ok) {
+			float *const blk = st->sc.blk, *const ft = st->sc.ft;
+			memset(ft, 0, AEC_MAX_FFT_LEN * sizeof(float));
+			aec_far_block(st, st->lag_best * L, blk);
+			memcpy(ft + L, blk, L * sizeof(float));
+			audio_process_rdft_forward(N, ft, Xa_re, Xa_im);
+			/* the true lag may lie half a block from the grid: second candidate toward the better neighbour */
+			memset(ft, 0, AEC_MAX_FFT_LEN * sizeof(float));
+			aec_far_block(st, st->lag_best * L + st->lag_half * (L / 2), blk);
+			memcpy(ft + L, blk, L * sizeof(float));
+			audio_process_rdft_forward(N, ft, Xb_re, Xb_im);
+		}
+#endif
+		float *const c_xd = st->sc.c_xd;
+
 		for (int k = 0; k < K; k++) {
-			float ey_pwr = Y_re[k] * Y_re[k] + Y_im[k] * Y_im[k];
-			float ee_pwr = E_re[k] * E_re[k] + E_im[k] * E_im[k] + 100.0f;
+			float dd = D_re[k] * D_re[k] + D_im[k] * D_im[k];
+			float ee = Pe[k];
+			float yy = Py[k];
+			/* D * conj(E), D * conj(Yh) */
+			float de_re = D_re[k] * E_re[k] + D_im[k] * E_im[k];
+			float de_im = D_im[k] * E_re[k] - D_re[k] * E_im[k];
+			float dy_re = D_re[k] * H_re[k] + D_im[k] * H_im[k];
+			float dy_im = D_im[k] * H_re[k] - D_re[k] * H_im[k];
+			float xx = Xa_re[k] * Xa_re[k] + Xa_im[k] * Xa_im[k];
+			float xd_re = D_re[k] * Xa_re[k] + D_im[k] * Xa_im[k];
+			float xd_im = D_im[k] * Xa_re[k] - D_re[k] * Xa_im[k];
+			float xx2 = Xb_re[k] * Xb_re[k] + Xb_im[k] * Xb_im[k];
+			float xd2_re = D_re[k] * Xb_re[k] + D_im[k] * Xb_im[k];
+			float xd2_im = D_im[k] * Xb_re[k] - D_re[k] * Xb_im[k];
+			float b = 1.0f - a_s;
+			st->Sdd[k] = a_s * st->Sdd[k] + b * dd;
+			st->See[k] = a_s * st->See[k] + b * ee;
+			st->Syy[k] = a_s * st->Syy[k] + b * yy;
+			st->Sde_re[k] = a_s * st->Sde_re[k] + b * de_re;
+			st->Sde_im[k] = a_s * st->Sde_im[k] + b * de_im;
+			st->Sdy_re[k] = a_s * st->Sdy_re[k] + b * dy_re;
+			st->Sdy_im[k] = a_s * st->Sdy_im[k] + b * dy_im;
+			st->Sxx[k] = a_s * st->Sxx[k] + b * xx;
+			st->Sxd_re[k] = a_s * st->Sxd_re[k] + b * xd_re;
+			st->Sxd_im[k] = a_s * st->Sxd_im[k] + b * xd_im;
+			st->Sxx2[k] = a_s * st->Sxx2[k] + b * xx2;
+			st->Sxd2_re[k] = a_s * st->Sxd2_re[k] + b * xd2_re;
+			st->Sxd2_im[k] = a_s * st->Sxd2_im[k] + b * xd2_im;
+			R[k] = st->eta * st->Syy[k];
+			c_dy[k] = (st->Sdy_re[k] * st->Sdy_re[k] + st->Sdy_im[k] * st->Sdy_im[k]) /
+				  (st->Sdd[k] * st->Syy[k] + eps);
+			c_xd[k] = st->lag_ok ? (st->Sxd_re[k] * st->Sxd_re[k] + st->Sxd_im[k] * st->Sxd_im[k]) /
+				  (st->Sdd[k] * st->Sxx[k] + eps) : 0.0f;
+			if (st->lag_ok) {
+				float c2 = (st->Sxd2_re[k] * st->Sxd2_re[k] + st->Sxd2_im[k] * st->Sxd2_im[k]) /
+					   (st->Sdd[k] * st->Sxx2[k] + eps);
+				if (c2 > c_xd[k])
+					c_xd[k] = c2;
+			}
+			if (c_xd[k] > c_dy[k])
+				c_dy[k] = c_xd[k];
+		}
 
-			float g_bin = 1.0f - oversub * sqrtf(ey_pwr / ee_pwr);
+		if (st->far_hang > 0) {
+#ifdef AEC_DIAG_NO_SUPPRESS
+			memcpy(out_block, e_linear, L * sizeof(float));
+			return;
+#endif
+			float min_floor, oversub, od_max;
+			if (st->nlp_mode == 0) {
+				min_floor = AEC_FLOOR_M0; oversub = 1.0f; od_max = 2.0f;
+			} else if (st->nlp_mode == 1) {
+				min_floor = AEC_FLOOR_M1; oversub = 1.5f; od_max = 4.0f;
+			} else {
+				min_floor = AEC_FLOOR_M2; oversub = 2.0f; od_max = 6.0f;
+			}
+			if (st->safe_suppression > 0.0f && st->safe_suppression < 1.0f)
+				min_floor *= st->safe_suppression;
 
-			if (k >= st->restrain_bin_start && k <= st->restrain_bin_end && st->restrain_factor > 0.0f) {
-				g_bin *= (1.0f - st->restrain_factor);
+			int k0 = (int)(300.0f * (float)N / fs);
+			int k1 = (int)(3500.0f * (float)N / fs);
+			if (k1 > K - 1) k1 = K - 1;
+			if (k0 > k1) k0 = k1;
+#ifdef AEC_DIAG
+			float dg_gs = 0.0f;
+#endif
+			float c_avg = 0.0f;
+			for (int k = k0; k <= k1; k++)
+				c_avg += c_dy[k];
+			c_avg /= (float)(k1 - k0 + 1);
+			float t = (c_avg - 0.5f) / 0.4f;
+			t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+			const float od = 1.0f + (od_max - 1.0f) * t;
+
+			/* start-up suppression: far end active, no lag accepted yet (or accepted within the last
+			 * 0.25 s), or the foreground has not yet cancelled 10 dB: half duplex, in every such
+			 * block, until the filter first converges */
+			const bool unlocked_hard = far_active &&
+				(!st->lag_once || st->lag_hold > 0 || !st->conv_once);
+#ifdef AEC_DIAG
+			if (unlocked_hard) {
+				float cde = 0.0f, cxd = 0.0f;
+				for (int k = k0; k <= k1; k++) {
+					cde += (st->Sde_re[k] * st->Sde_re[k] + st->Sde_im[k] * st->Sde_im[k]) /
+					       (st->Sdd[k] * st->See[k] + eps);
+					cxd += c_xd[k];
+				}
+				st->dg_cde = cde / (float)(k1 - k0 + 1); st->dg_cxd = cxd / (float)(k1 - k0 + 1);
+			}
+#endif
+
+			for (int k = 0; k < K; k++) {
+				float g_lin = 1.0f - oversub * R[k] / (st->See[k] + eps);
+				if (g_lin < 0.0f) g_lin = 0.0f;
+				float c_de = (st->Sde_re[k] * st->Sde_re[k] + st->Sde_im[k] * st->Sde_im[k]) /
+					     (st->Sdd[k] * st->See[k] + eps);
+				float g_coh = 1.0f - c_dy[k];
+				if (c_de < g_coh) g_coh = c_de;
+				float g = g_lin < g_coh ? g_lin : g_coh;
+				if (!(g > 0.0f)) g = 0.0f;
+				if (g > 1.0f) g = 1.0f;
+				if (od > 1.0f)
+					g = powf(g, od);
+
+				if (k >= st->restrain_bin_start && k <= st->restrain_bin_end && st->restrain_factor > 0.0f)
+					g *= (1.0f - st->restrain_factor);
+
+				if (g < min_floor) g = min_floor;
+				if (g > 1.0f) g = 1.0f;
+				if (unlocked_hard && g > 0.03f) g = 0.03f;
+#ifdef AEC_DIAG
+				if (k >= k0 && k <= k1) dg_gs += g;
+#endif
+
+				E_re[k] *= g;
+				E_im[k] *= g;
 			}
 
-			if (g_bin < min_floor) g_bin = min_floor;
-			if (g_bin > 1.0f) g_bin = 1.0f;
+			audio_process_rdft_inverse(N, E_re, E_im, e_time);
 
-			E_re[k] *= g_bin;
-			E_im[k] *= g_bin;
+			#pragma GCC ivdep
+			for (int i = 0; i < L; i++)
+				out_block[i] = e_time[L + i] * ifft_scale;
+#ifdef AEC_DIAG
+			st->dg_gmean = dg_gs / (float)(k1 - k0 + 1);
+			st->dg_hard = unlocked_hard;
+#endif
+		} else {
+			memcpy(out_block, e_linear, L * sizeof(float));
+#ifdef AEC_DIAG
+			st->dg_gmean = 1.0f;
+#endif
 		}
-
-		audio_process_rdft_inverse(N, E_re, E_im, e_time);
-
-		#pragma GCC ivdep
-		for (int i = 0; i < L; i++) {
-			out_block[i] = e_time[L + i] * ifft_scale;
-		}
-	} else {
-		memcpy(out_block, e_linear, L * sizeof(float));
 	}
+#ifdef AEC_DIAG
+	if (st->dg) {
+		if (st->dg2) {
+			fwrite(yf_time + L, sizeof(float), L, st->dg2);
+			fwrite(y_time + L, sizeof(float), L, st->dg2);
+		}
+		fprintf(st->dg, "%ld %d %.4g %.4g %.4g %.4g %.4g %.4g %d %d %.3f %.3f %.3f %d %d %d %.3f %.3f %.0f\n", st->dg_blk, (int)far_active,
+			near_energy, ef_energy, res_energy, st->Sd, st->Sf, st->Sb, st->lag_ok, st->lag_best,
+			st->dg_cmax, st->dg_gmean, st->eta, st->dg_copy, st->dg_reset, (int)guard, st->dg_cde, st->dg_cxd, st->dg_hard);
+		st->dg_cde = st->dg_cxd = st->dg_hard = 0;
+		st->dg_copy = st->dg_reset = 0;
+	}
+	st->dg_blk++;
+#endif
 }
 
 void *audio_process_aec_create(int sample_rate, const char *profile_path)
@@ -509,8 +941,11 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 	}
 	st->delay_base = st->delay_samples;
 
-	st->mu = (cfg.user_mode && cfg.mu_min > 0.0f) ? 0.35f : AEC_MU0;
-	st->mu_min = (cfg.user_mode && cfg.mu_min > 0.0f) ? cfg.mu_min : AEC_MU_MIN;
+	st->eta = 0.25f;
+	st->lag_acc = -1;
+	st->mu = (cfg.user_mode && cfg.mu_min > 0.0f) ? 0.35f : (sample_rate <= 8000 ? AEC_MU0_8K : AEC_MU0);
+	st->mu0 = st->mu;
+	st->mu_min = (cfg.user_mode && cfg.mu_min > 0.0f) ? cfg.mu_min : (sample_rate <= 8000 ? AEC_MU_MIN_8K : AEC_MU_MIN);
 	st->mu_decay = (cfg.user_mode && cfg.mu_decay > 0.0f) ? cfg.mu_decay : AEC_MU_DECAY;
 	st->far_pow_thd = (cfg.user_mode && cfg.far_pow_thd > 0.0f) ? cfg.far_pow_thd : 50.0f;
 	st->safe_suppression = (cfg.user_mode && cfg.safe_suppression > 0.0f) ? cfg.safe_suppression : 1.0f;
@@ -527,6 +962,17 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 	}
 
 	aec_rdft_init();
+#ifdef AEC_DIAG
+	{
+		const char *tp = getenv("AEC_TRACE");
+		if (tp) {
+			char nm[512];
+			st->dg = fopen(tp, "w");
+			snprintf(nm, sizeof(nm), "%s.yf", tp);
+			st->dg2 = fopen(nm, "wb");
+		}
+	}
+#endif
 
 	h->aec = st;
 	return h;
@@ -570,6 +1016,9 @@ int audio_process_aec_process(struct aec_handle *h, struct aec_frame *f)
 		/* Process complete L-sample blocks */
 		while (st->far_avail >= L && st->near_avail >= L) {
 			float out_block[AEC_MAX_BLOCK_LEN];
+			st->raw_T = (st->delay_idx - st->far_avail) % AEC_MAX_DELAY_SAMP;
+			if (st->raw_T < 0)
+				st->raw_T += AEC_MAX_DELAY_SAMP;
 			pbfdaf_process_block(st, st->far_fifo, st->near_fifo, out_block);
 
 			memcpy(st->out_fifo + st->out_avail, out_block, L * sizeof(float));
@@ -611,6 +1060,12 @@ int audio_process_aec_free(struct aec_handle *h)
 		return -1;
 
 	if (h->aec) {
+#ifdef AEC_DIAG
+		if (((struct aec_state *)h->aec)->dg)
+			fclose(((struct aec_state *)h->aec)->dg);
+		if (((struct aec_state *)h->aec)->dg2)
+			fclose(((struct aec_state *)h->aec)->dg2);
+#endif
 		free(h->aec);
 		h->aec = NULL;
 	}

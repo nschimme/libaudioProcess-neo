@@ -795,6 +795,24 @@ Reading: the A4 fix cost H3 double talk 0.011 in the combined lower bound, enoug
 variant 2, so variant 3 does not qualify for H8/H9 under that decision. Variants 2 and 3 sit on one trade line (harness recovery after double talk
 against real double-talk quality); steps 6-10 found no change that moves off it within the current suppressor.
 
+### AEC round 2, variant 4 (counted 4 of 12): `ac085b4`, scored once
+Step 11/12 on top of variant 3: a gated averaged second echo-path filter at 16 kHz (the output comes from the filter with the lower error; on the
+harness the linear double-talk ERLE rises from 12 to 24 dB), the 16 kHz overdrive floor 2.0, step 10's hang extension removed. Chosen among eight
+candidates on the full H3/H4 development sets (§3i amendment 4) by the largest minimum margin over the gated A13 clauses other than the H4 guard,
+a rule fixed before those results. Same harness, scorer and oracle as variants 2-3; every command recorded in the run's `COMMANDS.txt`.
+
+| Criterion | Variant 4 `ac085b4` |
+|---|---|
+| A1, A2, A5-A8, A11, A12, A14 | pass (A11 Zimtohrli +0.13 / +0.06; A14 median -0.00 dB, none below -1 dB) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.43, 16k e6 +0.09, 8k e0 +0.16, 8k e6 +0.04 |
+| A4 | pass: smallest margin 8k-d60-e0 +1.73 dB; 16k-d60-e6-c6 70.40 against 65.43 (variant 3: 63.00) |
+| A13 | FAIL on one clause: **H4 16 kHz dt other lb -0.239 against the -0.15 guard** (mean -0.155; variant 3 -0.310). Everything else passes. H3 16 kHz: st echo +0.054, dt combined -0.004 [lb -0.034], dt other +0.077, nst other -0.014 (dt echo alone -0.186, reported). H4 16 kHz: st echo +0.478, dt combined +0.051 [lb +0.014], nst other +0.196. H-A2: capped M2 medians 35.37 / 36.0 / 36.0 against 36.0 (H3 16, H3 8, H4 16 kHz); per-file delta -4.8, -5.1, -2.6 dB. Whole-portion ERLE (report-only) 8.7 / 9.8 / 7.5 against 13.3 / 15.4 / 8.9 dB |
+| A9 | pass: 15/15 host, ASan+UBSan, qemu XBurstR2; ABI 19/19; latency 160 / 80; sweep only §4.6 item 20 |
+| A10 | pass: cycles 0.907 x the oracle at 16 kHz, 0.778 x at 8 kHz; heap 244 648 B against 328 608 B (the second tap set is allocated at every rate), stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 4): segment A echo 4.34 / 4.50; segment B echo 4.24 / 4.33, other 1.62 / 1.80; segment D other 2.61 / 2.59.
+Reading: the only failure is the H4 near-speech guard, the deviation named in the maintainer's decision after variant 2.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

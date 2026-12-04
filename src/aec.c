@@ -62,6 +62,22 @@
 #ifndef AEC_TRACK_KEEP
 #define AEC_TRACK_KEEP      3     /* partitions of lead kept in front of the echo peak */
 #endif
+#ifndef AEC_GATE_NOECHO_S
+#define AEC_GATE_NOECHO_S   0.5f  /* far-signal seconds without evidence of an echo that end the start-up gate */
+#endif
+#ifndef AEC_GATE_MAX_S
+#define AEC_GATE_MAX_S      3.0f  /* far-signal seconds after which the start-up gate ends regardless */
+#endif
+#ifndef AEC_FAR_SNR
+#define AEC_FAR_SNR         4.0f  /* far level over the loopback's own floor that counts as far signal (6 dB) */
+#endif
+#ifndef AEC_FLOOR_SUB_S
+#define AEC_FLOOR_SUB_S     0.625f /* sub-window of the loopback floor tracker; the floor is the minimum over 4 */
+#endif
+#define AEC_FLOOR_SUBS      4
+#ifndef AEC_FLOOR_MAX_DBFS
+#define AEC_FLOOR_MAX_DBFS  -40.0f /* a steady loopback above this RMS level is signal (music, a siren), not a floor */
+#endif
 #define AEC_LAG_WIN         12      /* far-active blocks a challenger lag must lead */
 #define AEC_LAG_MARGIN      0.05f   /* by this much correlation */
 #ifndef AEC_MU0
@@ -165,6 +181,14 @@ struct aec_state {
 	int   lag_cand;                               /* challenger lag */
 	int   lag_win;                                /* consecutive far-active blocks the challenger has won */
 	int   conv_once;                              /* the foreground has cancelled 10 dB at least once */
+	int   gate_off;                               /* the start-up gate has ended (one-shot) */
+	int   echo_seen;                              /* a lag was locked while the filter cancelled 3 dB (one-shot) */
+	int   gate_noecho;                            /* far-signal blocks without evidence of an echo (start-up) */
+	int   gate_far;                               /* far-signal blocks (start-up) */
+	float far_lvl;                                /* smoothed far block energy, 0 before the first block */
+	float floor_win[AEC_FLOOR_SUBS];              /* minimum of far_lvl in each past sub-window */
+	float floor_cur;                              /* minimum in the current sub-window */
+	int   floor_cnt, floor_pos;
 
 	/* Power spectral density tracking */
 	float power_X[AEC_MAX_BINS];               /* smoothed far-end power per bin */
@@ -466,7 +490,35 @@ static void pbfdaf_process_block(struct aec_state *st,
 
 	const float fs = (float)st->sample_rate;
 	const bool far_active = far_energy > st->far_pow_thd;
-	if (far_active)
+	/* Far SIGNAL: far active and clearly above the loopback's own floor (minimum statistics over about
+	 * 2.5 s) or above -40 dBFS. A loopback that carries only a steady low-level floor (codec noise) is not far signal, so it
+	 * neither starts the half-duplex gate nor runs the suppressor (defect 16). Adaptation still uses far_active. */
+	bool far_sig;
+	{
+		if (st->far_lvl <= 0.0f) {
+			st->far_lvl = far_energy + 1.0f;
+			for (int i = 0; i < AEC_FLOOR_SUBS; i++)
+				st->floor_win[i] = st->far_lvl;
+			st->floor_cur = st->far_lvl;
+		} else {
+			st->far_lvl = 0.8f * st->far_lvl + 0.2f * (far_energy + 1.0f);
+		}
+		if (st->far_lvl < st->floor_cur)
+			st->floor_cur = st->far_lvl;
+		if (++st->floor_cnt >= (int)(AEC_FLOOR_SUB_S * fs / (float)L)) {
+			st->floor_cnt = 0;
+			st->floor_win[st->floor_pos] = st->floor_cur;
+			st->floor_pos = (st->floor_pos + 1) % AEC_FLOOR_SUBS;
+			st->floor_cur = st->far_lvl;
+		}
+		float fl = st->floor_cur;
+		for (int i = 0; i < AEC_FLOOR_SUBS; i++)
+			if (st->floor_win[i] < fl)
+				fl = st->floor_win[i];
+		const float fl_max = (float)L * 1073741824.0f * powf(10.0f, AEC_FLOOR_MAX_DBFS / 10.0f);
+		far_sig = far_active && (st->far_lvl > AEC_FAR_SNR * fl || st->far_lvl > fl_max);
+	}
+	if (far_sig)
 		st->far_hang = P;
 	else if (st->far_hang > 0)
 		st->far_hang--;
@@ -709,6 +761,12 @@ static void pbfdaf_process_block(struct aec_state *st,
 	{
 		const float a_s = expf(-(float)L / (fs * 0.025f));
 		const float eps = 1e-6f * (float)N * (float)N;
+		/* An exponentially smoothed magnitude-squared coherence of two unrelated signals reads about
+		 * 1/Neff, Neff = (1 + a) / (1 - a) frames (0.08 at 16 kHz, 0.16 at 8 kHz), and a gain of 1 - c
+		 * then shaves the near speaker whenever the loopback carries signal without echo (defect 16).
+		 * The echo coherences below are corrected for that bias: c' = (c - b) / (1 - b), floored at 0. */
+		const float cb = (1.0f - a_s) / (1.0f + a_s);
+		const float cb_scale = 1.0f / (1.0f - cb);
 		float *const c_dy = st->sc.c_dy;
 		float *const R = st->sc.R;
 
@@ -719,6 +777,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		memset(Xa_im, 0, AEC_MAX_BINS * sizeof(float));
 		memset(Xb_re, 0, AEC_MAX_BINS * sizeof(float));
 		memset(Xb_im, 0, AEC_MAX_BINS * sizeof(float));
+		int xd_on = 0;   /* far-near coherence at the estimated lag joins the echo coherence */
 #ifndef AEC_NO_XD
 		aec_delay_estimate(st, D_re, D_im, far_active);
 		if (st->lag_ok && !st->lag_once) {
@@ -730,7 +789,26 @@ static void pbfdaf_process_block(struct aec_state *st,
 		const bool lin10 = st->Sd > 100.0f && st->Sd >= 10.0f * st->Sf;
 		if (far_active && lin10)
 			st->conv_once = 1;   /* one-shot: the foreground has cancelled 10 dB */
-		if (st->lag_ok) {
+		/* Besides the first convergence (below), the start-up gate ends when the far end is active but no
+		 * echo is found: a loopback that carries low-level signal (noise, a muted or distant loudspeaker) would
+		 * otherwise hold the near speaker at -30 dB for the whole call (defect 16). It also ends after a
+		 * fixed far-active time, after which the suppressor alone handles an echo the filter cannot cancel. */
+		/* evidence of an echo: a lag is locked AND the linear filter cancels at least 3 dB */
+		const bool echo_ev = st->lag_ok && st->acc_res < 0.5f * st->acc_near;
+		if (far_sig && echo_ev)
+			st->echo_seen = 1;
+		if (far_sig && !st->gate_off) {
+			st->gate_far++;
+			if (!echo_ev)
+				st->gate_noecho++;
+			if ((float)st->gate_noecho * (float)L >= AEC_GATE_NOECHO_S * fs ||
+			    (float)st->gate_far * (float)L >= AEC_GATE_MAX_S * fs)
+				st->gate_off = 1;
+		}
+		/* Only once an echo has been seen: with a loopback that has no echo path, a spurious lag
+		 * (two unrelated signals with similar envelopes) would otherwise shave the near speaker (defect 16). */
+		xd_on = st->lag_ok && st->echo_seen;
+		if (xd_on) {
 			float *const blk = st->sc.blk, *const ft = st->sc.ft;
 			memset(ft, 0, AEC_MAX_FFT_LEN * sizeof(float));
 			aec_far_block(st, st->lag_best * L, blk);
@@ -777,9 +855,9 @@ static void pbfdaf_process_block(struct aec_state *st,
 			R[k] = st->eta * st->Syy[k];
 			c_dy[k] = (st->Sdy_re[k] * st->Sdy_re[k] + st->Sdy_im[k] * st->Sdy_im[k]) /
 				  (st->Sdd[k] * st->Syy[k] + eps);
-			c_xd[k] = st->lag_ok ? (st->Sxd_re[k] * st->Sxd_re[k] + st->Sxd_im[k] * st->Sxd_im[k]) /
+			c_xd[k] = xd_on ? (st->Sxd_re[k] * st->Sxd_re[k] + st->Sxd_im[k] * st->Sxd_im[k]) /
 				  (st->Sdd[k] * st->Sxx[k] + eps) : 0.0f;
-			if (st->lag_ok) {
+			if (xd_on) {
 				float c2 = (st->Sxd2_re[k] * st->Sxd2_re[k] + st->Sxd2_im[k] * st->Sxd2_im[k]) /
 					   (st->Sdd[k] * st->Sxx2[k] + eps);
 				if (c2 > c_xd[k])
@@ -787,6 +865,9 @@ static void pbfdaf_process_block(struct aec_state *st,
 			}
 			if (c_xd[k] > c_dy[k])
 				c_dy[k] = c_xd[k];
+			c_dy[k] = (c_dy[k] - cb) * cb_scale;
+			if (c_dy[k] < 0.0f)
+				c_dy[k] = 0.0f;
 		}
 
 		if (st->far_hang > 0) {
@@ -823,7 +904,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 			/* start-up suppression: far end active, no lag accepted yet (or accepted within the last
 			 * 0.25 s), or the foreground has not yet cancelled 10 dB: half duplex, in every such
 			 * block, until the filter first converges */
-			const bool unlocked_hard = far_active &&
+			const bool unlocked_hard = far_sig && !st->gate_off &&
 				(!st->lag_once || st->lag_hold > 0 || !st->conv_once);
 #ifdef AEC_DIAG
 			if (unlocked_hard) {

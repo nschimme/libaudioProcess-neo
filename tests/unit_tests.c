@@ -1449,6 +1449,62 @@ static void test_aec_divergence_harmonic(void)
 	printf("  -> PASS (worst window %+.1f dB, steady ERLE %.1f dB)\n", worst, erle);
 }
 
+/* Test 10d (defect 16): a loopback that carries low-level signal but has no echo path (codec noise,
+ * a muted or distant loudspeaker) must leave the near speaker alone. Near end: gated coloured noise
+ * (about -16 dBFS). Loopback, never coupled into the microphone: (a) white noise at -55 dBFS,
+ * (b) a harmonic "music" signal at -40 dBFS, gated 0.8 s on / 0.4 s off. V8 (19f87dd) held its half-duplex start-up
+ * gate for the whole call here (-30 dB). The output must match the microphone level within 0.5 dB. */
+static double aec_no_echo_level(int rate, int kind)
+{
+	const int n = rate * 8, s10 = rate / 100;
+	int16_t *far = malloc(n * sizeof(int16_t));
+	int16_t *mic = malloc(n * sizeof(int16_t));
+	int16_t *out = malloc(n * sizeof(int16_t));
+	aec_far_signal(mic, n, rate, 3);
+	unsigned seed = 11;
+	double ph = 0.0;
+	for (int i = 0; i < n; i++) {
+		double v;
+		if (kind == 0) {
+			seed = seed * 1103515245u + 12345u;
+			v = (double)((int)((seed >> 16) & 0x7fff) - 16384) / 16384.0 * 32768.0 *
+			    pow(10.0, -55.0 / 20.0) * sqrt(3.0);
+		} else {
+			double t = (double)i / rate, f0 = 220.0 + 40.0 * sin(2.0 * M_PI * t / 2.0), s = 0.0;
+			ph += 2.0 * M_PI * f0 / rate;
+			for (int k = 1; k * f0 < 0.45 * rate; k++)
+				s += sin(k * ph) / k;
+			v = fmod(t, 1.2) < 0.8 ? s * 32768.0 * pow(10.0, -40.0 / 20.0) / 0.9 : 0.0;   /* sum 1/k harmonics: rms about 0.9 */
+		}
+		far[i] = (int16_t)lrint(v);
+	}
+	memcpy(out, mic, n * sizeof(int16_t));
+	struct aec_handle *h = (struct aec_handle *)audio_process_aec_create(rate, NULL);
+	for (int f = 0; f + 2 <= n / s10; f += 2) {
+		struct aec_frame frm = { .far = far + f * s10, .near = out + f * s10, .num_bytes = 2 * s10 * 2 };
+		audio_process_aec_process(h, &frm);
+	}
+	audio_process_aec_free(h);
+	double r = 20.0 * log10(compute_rms_i16(out, 0, n) / compute_rms_i16(mic, 0, n));
+	free(far); free(mic); free(out);
+	return r;
+}
+
+static void test_aec_no_echo_loopback(void)
+{
+	printf("Running test_aec_no_echo_loopback...\n");
+	const int rates[2] = {16000, 8000};
+	for (int ri = 0; ri < 2; ri++) {
+		for (int kind = 0; kind < 2; kind++) {
+			double d = aec_no_echo_level(rates[ri], kind);
+			printf("  %d Hz, %s loopback: output - microphone %+.2f dB\n", rates[ri],
+			       kind ? "-40 dBFS music" : "-55 dBFS noise", d);
+			ASSERT_TRUE(fabs(d) <= 0.5, "AEC passes the near end within 0.5 dB when the loopback carries signal without echo");
+		}
+	}
+	printf("  -> PASS\n");
+}
+
 /* Test 11: Real-valued FFT / IFFT Roundtrip & Energy Conservation */
 static void test_fft_guardrails(void)
 {
@@ -1560,6 +1616,7 @@ int main(void)
 	test_aec_guardrails();
 	test_aec_delay_paths();
 	test_aec_divergence_harmonic();
+	test_aec_no_echo_loopback();
 	record_quality_gate("AEC", "Echo Return Loss (ERLE)", "> 6.0 dB", "> 130 dB", "PASS");
 
 	test_fft_guardrails();

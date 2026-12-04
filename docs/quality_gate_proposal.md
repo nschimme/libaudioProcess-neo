@@ -463,6 +463,10 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
   rerun once with this M2 under the same data, builds, criterion and decision rule. The first run's figures were seen before this amendment.
   Whether "median no more than 3 dB below the oracle" suits M2 (both libraries can sit near the output floor) is a separate question; if M2 is
   adopted, the bound goes to the maintainer with the rerun's medians before any counted run.
+- *Rerun (2026-12-04, SHA-256 `44e87644...6ba2`).* Pooled Spearman: M0 +0.562 [0.470, 0.645], M1 +0.574, M2 +0.701 [0.630, 0.762];
+  M2 − M0 +0.140 [+0.064, +0.218] (H3 16 kHz +0.080, H3 8 kHz +0.322, H4 16 kHz +0.056). **Decision: M2 replaces M0 in H-A2.** Median M2,
+  oracle against `1f9ccdc`: 54.5 / 39.9 dB (H3 16 kHz), 50.9 / 41.6 (H3 8 kHz), 29.9 / 36.5 (H4 16 kHz). Per clip, oracle minus `1f9ccdc`:
+  median +3.1, +7.3, 0.0 dB; a quarter or more of the clips have both libraries at the output floor. The bound is open (maintainer).
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 

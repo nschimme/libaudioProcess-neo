@@ -1,4 +1,4 @@
-# Proposed release gate: quality, footprint, performance (DRAFT for approval — not adopted, not wired into CI)
+# Release gate: quality, footprint, performance (wired into CI from 2026-12-04, §3j)
 
 Status: draft. No candidate is scored with this rule until it is approved. The thresholds were chosen after the
 current results were known, so they are justified from the project goal (match or improve on the original, no
@@ -507,6 +507,32 @@ may use all of them. Reason: on 50 clips the double-talk lower bounds cannot res
 stay sealed and remain the only evidence.
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant. (Done 2026-12-04 for `ac085b4`: H8 and H9 are SPENT; result in §6.)
+
+## 3j. Continuous integration (maintainer's decision 2026-12-04)
+**Purpose.** CI keeps the codebase improving as it evolves. It uses the same metrics this document judges success by, and compares every change
+against the code it changes: the baseline is the pull request's base ref (`main` for pushes), not a fixed build. The oracle `475278e` was the
+starting point; it may appear as a report-only reference row, never as the bar.
+**What runs** (`tools/gate/run_gate.sh`, judged by `tools/gate/summarize.py`, both in the repository; pinned metric versions in
+`tools/gate/requirements.txt`; cycles on the Thingino QEMU fork with the howvec plugin of §3b):
+- *fast* (every push): unit tests on the host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`; the ABI check; the defect sweep; footprint
+  F1-F4 and cycles P1/P3 against the baseline; the AEC harness `--round2` full grid, 8 instances (A1-A12).
+- *aec-real*: A13 and A14 on the full H3 and H4 development sets (§3i amendment 4), with the scorer's rules (capped far-coherent ERLE, amendment 3).
+- *ns-real*: B1-B3 and B11 on D1.
+The rules and bounds are those of §3, §3a, §3b, §3h and §3i, with the baseline in place of the oracle: no criterion may be worse than the baseline
+by more than its stated margin, and footprint and cycles may not exceed the baseline's.
+**Sealed sets are never used by CI.** CI runs are monitoring of development builds on development data. They are not counted variants: the
+budgets and choice rules of a development round still apply only to the counted runs listed in §6. The manual held-out job stays for one-off
+release scoring.
+**Known items.** An item accepted by a dated decision is listed in `tools/gate/known_issues.json` with its measured value and the reference here.
+CI shows it as a warning; a value worse than the recorded one fails. An item keyed to a baseline commit applies only while that is the baseline.
+**This pull request against `main` (`1f0a840`), accepted as deviations (maintainer, 2026-12-04).** `main`'s AEC (PR #2) barely cancels on real
+recordings (capped far-coherent ERLE median 3.6 / 2.3 dB on H3 / H4 at 16 kHz against this branch's 35.4 / 36.0; far-end echo DMOS +1.04 / +1.41,
+double-talk combined +0.28 / +0.35 for this branch). NS passes B1-B3 and B11 against `main`. The deviations: the double-talk near-speech guard
+(H3 lb -0.29, H4 -0.50; the same trade as against the oracle); footprint and cycles (`.text` 33 084 → 45 647 B, AEC heap 102 544 → 245 772 B,
+AEC cycles 1.215 x at 16 kHz and 1.050 x at 8 kHz, AGC heap 44 → 84 B, AGC stack 168 → 176 B, AGC cycles 1.081 x / 1.278 x); harness A5 Zimtohrli
+in 16k-d60-e6-c0 / c6 (-0.073 / -0.087). They lapse once this branch is merged and becomes the baseline.
+The CI step that scored ViSQOL on single TCD-VoIP clips against `main` is retired: it was noisy (the same unchanged NS passed and failed rows in
+one run), and its "AEC" rows never called the AEC (`tests/process_wav.c` has no far-end input).
 
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,

@@ -432,6 +432,26 @@ meant to remove the oracle's credit for muting background noise. On synthetic FA
 withdrawn before any commit; H-A2, A13, H-A4 and H-A5 stay as written. If 8 kHz H-A2 is the only failure at the end of the round, it is reported
 as a named deviation, not re-measured.
 
+**Echo-measure study (rule written 2026-12-04, before any of its measures is computed on real recordings).** Goal of the project: beat the
+oracle on quality, performance and footprint, refining a metric when data shows it misjudges the goal. Step 6 found such data: a comfort-noise
+variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-portion ERLE fell 0.26 dB, and the oracle's noise muting earns ERLE
+(above). This study decides, by data, which energy measure H-A2 uses.
+- *Data (development only):* the first 50 far-end single-talk clips (sorted) of H3 at 16 and 8 kHz and of H4 resampled to 16 kHz. Never H8/H9.
+- *Builds:* the oracle, `fde2665`, `add2ff9`, `1f9ccdc`, the two rejected step-6 variants (comfort noise + overdrive; overdrive only) and the
+  unprocessed microphone. None is scored as a counted variant.
+- *Measures:* M0, whole-portion ERLE (§3e, current). M1, echo-present-frame ERLE (the withdrawn draft). M2, far-coherent ERLE: the far signal is
+  aligned to the microphone by the peak of their cross-correlation (0-500 ms) over the whole clip; over the scored portion, Welch spectra (Hann,
+  32 ms, 50 % overlap) give the magnitude-squared coherence of the aligned far signal with the microphone and with the output, bias-corrected
+  ((γ² − 1/K)/(1 − 1/K), clipped at 0, K segments); the far-coherent power of a signal is Σ γ'² S over 100 Hz-0.45 fs; M2 = 10 log10 of the
+  microphone's far-coherent power over the output's, with the output term floored at the 1 LSB² floor of §3h amendment 1 over the same band.
+- *Reference:* AECMOS echo DMOS (16 kHz model; 8 kHz rows resampled to 16 kHz), which was trained on human ratings.
+- *Criterion:* Spearman correlation, over all (clip, build) pairs other than the oracle, between the measure's per-clip delta against the oracle and
+  the AECMOS echo-DMOS delta, per set and rate; the 95 % interval comes from 10 000 bootstrap resamples over clips (seed 20261203).
+- *Decision:* the measure with the highest pooled correlation replaces M0 in H-A2 (A13, H-A4, H-A5; bound unchanged: median no more than 3 dB
+  below the oracle) only if its correlation exceeds M0's by at least 0.10 and the bootstrap interval of that difference excludes 0. Otherwise M0
+  stays. If no measure reaches 0.30, the result goes to the maintainer before any change. The study's script, its hash and all figures go in §6;
+  M0 stays a report-only row whatever the outcome.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)

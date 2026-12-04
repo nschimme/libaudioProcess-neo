@@ -111,6 +111,16 @@ def iter_members(path):
                     yield m.name, io.BytesIO(t.extractfile(m).read())
 
 
+class _AecMatch:
+    """Wraps the AEC file-name match; .scen is the canonical scenario name (hyphenated)."""
+    def __init__(self, m):
+        self.m = m
+        self.scen = m.group(2).lower().replace("_", "-")
+
+    def group(self, i):
+        return self.m.group(i)
+
+
 SNR_RE = re.compile(r"SNR_(-?[0-9.]+)dB", re.I)
 
 
@@ -133,16 +143,24 @@ def subdir_and_meta(setname, member):
         sub = "mobile" if "_Mobile_" in base else "desktop"
         meta["channel"] = "neighbor" if "neighbor" in low else "primary"
         meta["clip_id"] = base[:-4] if base.lower().endswith(".wav") else base
-    elif setname in ("H3", "H4"):
-        sub = {"doubletalk": "doubletalk", "farend-singletalk": "farend-singletalk",
-               "nearend-singletalk": "nearend-singletalk"}[parts[-2]]
-        m = re.match(r"(.+?)_(?:doubletalk|farend[-_]singletalk|nearend[-_]singletalk)([-_]with[-_]movement)?_(mic|lpb)\.wav$",
+    elif setname in ("H3", "H4", "H8", "H9"):
+        m = re.match(r"(.+?)_(doubletalk|farend[-_]singletalk|nearend[-_]singletalk)([-_]with[-_]movement)?_(mic|lpb|enrl)\.wav$",
                      base, re.I)
         if not m:
             raise SystemExit("unexpected AEC file name: " + member)
-        meta["pair_id"] = m.group(1) + ("_movement" if m.group(2) else "")
-        meta["movement"] = "1" if m.group(2) else "0"
-        meta["role"] = m.group(3).lower()
+        m = _AecMatch(m)
+        if setname == "H8":  # flat archive (git repo folder): the scenario comes from the file name
+            sub = m.scen
+        else:
+            sub = {"doubletalk": "doubletalk", "farend-singletalk": "farend-singletalk",
+                   "nearend-singletalk": "nearend-singletalk"}[parts[-2]]
+            if sub != m.scen:
+                raise SystemExit("folder/file-name scenario mismatch: " + member)
+        if m.group(4).lower() == "enrl":  # H9 enrollment clips (personalised track): kept apart from the mic/lpb pairs
+            sub = "enrl"
+        meta["pair_id"] = m.group(1) + ("_movement" if m.group(3) else "")
+        meta["movement"] = "1" if m.group(3) else "0"
+        meta["role"] = m.group(4).lower()
         meta["session"] = m.group(1)
     else:  # H1: only real recordings; no SNR, no clean reference in the archive
         m = re.match(r"ms_realrec_([a-z]+)_", low)
@@ -155,7 +173,31 @@ EXTRA_COLS = {
     "H1": ["category", "distance"], "H2": ["snr_db"],
     "H7": ["channel"],
     "H3": ["pair_id", "session", "movement", "role"], "H4": ["pair_id", "session", "movement", "role"],
+    "H8": ["pair_id", "session", "movement", "role"], "H9": ["pair_id", "session", "movement", "role"],
 }
+
+
+# Sessions (GUIDs) already in an earlier AEC set are dropped from H8/H9 (docs/quality_gate_proposal.md section 3i).
+EXCLUDE_FROM = {"H8": ["H3", "H4"], "H9": ["H3", "H4", "H8"]}
+
+
+def excluded_sessions(setname, out_root):
+    ids = set()
+    for other in EXCLUDE_FROM.get(setname, []):
+        p = os.path.join(out_root, other, "index.csv")
+        if not os.path.exists(p):
+            raise SystemExit("%s needs %s/index.csv for the overlap exclusion; fetch %s first" % (setname, other, other))
+        with open(p, newline="") as f:
+            ids |= {r["session"] for r in csv.DictReader(f)}
+    return ids
+
+
+def iter_h8_members(listing_path, dirpath):
+    """H8 is a flat set of git-LFS files, not an archive: yield (name, file-like) for each file in the pinned listing."""
+    for line in sorted(open(listing_path).read().splitlines()):
+        name = line.split("\t")[0]
+        with open(os.path.join(dirpath, name), "rb") as f:
+            yield name, io.BytesIO(f.read())
 
 
 def process_archive_set(setname, entry, archive_path, out_root):
@@ -163,10 +205,16 @@ def process_archive_set(setname, entry, archive_path, out_root):
     os.makedirs(setdir, exist_ok=True)
     rows, seen = [], set()
     only = entry.get("only_members")  # substring filter, e.g. "/testclips/" for H7
-    for member, fobj in iter_members(archive_path):
+    skip = excluded_sessions(setname, out_root)
+    dropped = set()
+    members = iter_h8_members(entry["listing"], archive_path) if setname == "H8" else iter_members(archive_path)
+    for member, fobj in members:
         if only and only not in member:
             continue
         sub, meta = subdir_and_meta(setname, member)
+        if meta.get("session") in skip:
+            dropped.add(meta["session"])
+            continue
         rel = "/".join(x for x in (sub, norm_name(member)) if x)
         if rel in seen:
             raise SystemExit("name collision after normalisation: " + rel)
@@ -184,6 +232,8 @@ def process_archive_set(setname, entry, archive_path, out_root):
         w = csv.DictWriter(f, cols, lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
+    if skip:
+        print("%s: dropped %d overlapping sessions" % (setname, len(dropped)))
     return len(rows)
 
 
@@ -309,6 +359,30 @@ def main():
                     os.remove(q)
             for e in s["archives"]:
                 e.pop("file", None)
+        elif n == "H8":
+            import shutil, urllib.parse
+            e = s["archive"]
+            listing = os.path.join(HERE, e["listing"])
+            digest = sha256_file(listing)
+            if a.pin and not e.get("sha256"):
+                e["sha256"] = digest
+            elif digest != e["sha256"]:
+                raise SystemExit("%s differs from the pinned sha256" % e["listing"])
+            files = [l.split("\t") for l in open(listing).read().splitlines()]
+            if sum(int(z) for _, _, z in files) != e["size"] or len(files) != e["files"]:
+                raise SystemExit("H8 listing size/count differs from the manifest")
+            h8dir = os.path.join(arch, "h8_files")
+            os.makedirs(h8dir, exist_ok=True)
+            for name, h, z in files:  # each file is verified against the git-LFS oid (SHA-256) and size in the listing
+                fe = {"file": name, "sha256": h, "size": int(z), "url": e["url"].rstrip("/") + "/" + urllib.parse.quote(name)}
+                fetch_verified(fe, h8dir, False)
+            if os.path.isdir(os.path.join(out, n)):
+                shutil.rmtree(os.path.join(out, n))
+            cnt = process_archive_set(n, dict(e, listing=listing), h8dir, out)
+            nbytes = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(os.path.join(out, n)) for f in fs if f.endswith(".flac"))
+            print("%s: %d files, %.1f MB FLAC" % (n, cnt, nbytes / 1e6))
+            if not a.keep_archives:
+                shutil.rmtree(h8dir)
         else:
             e = s["archive"]
             e["file"] = e.get("file_name") or os.path.basename(e["url"])

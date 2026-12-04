@@ -126,6 +126,31 @@
       },
       "processed_sha256": "d3b082b1aff9f2fcd549df6051e2192cb5fa574b4e02fe3a351f24fe24696fbf"
     },
+    "H8": {
+      "license": "MIT (microsoft/AEC-Challenge repository LICENSE; datasets provided AS IS under the original terms Microsoft received them, repository README 'Dataset licenses')",
+      "archive": {
+        "name": "AEC Challenge ICASSP 2021 blind set (datasets/blind_test_set/noisy, 16 kHz; flat git-LFS files, not an archive; sha256 is of the pinned file listing, which carries each file's LFS oid)",
+        "url": "https://media.githubusercontent.com/media/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/datasets/blind_test_set/noisy/",
+        "commit": "8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac",
+        "listing": "holdout_h8_files.tsv",
+        "files": 1000,
+        "sha256": "184ab89efe55b4ad5090c8e92a42f4c3f60ccdf4346bcf95b60f243070536166",
+        "size": 355356562
+      },
+      "processed_sha256": "691c36f4885d4b6649b04743f10e60d3c61449a065ff69b5241990b88cecbe62"
+    },
+    "H9": {
+      "license": "MIT (microsoft/AEC-Challenge repository LICENSE; datasets provided AS IS under the original terms Microsoft received them, repository README 'Dataset licenses')",
+      "archive": {
+        "name": "AEC Challenge ICASSP 2023 blind set (48 kHz; mic/lpb pairs plus enrl enrollment clips)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/icassp2023/blind_test_set_icassp2023.zip",
+        "sha256": "4eb15a852574221267f2be30512a1a78810e62e9074701d92ed41aab65e1b200",
+        "size": 4644587804,
+        "md5": "88446ca447e606b2da5af4d7a6b86921",
+        "md5_note": "published in datasets/blind_test_set_icassp2023/README.md; matches the downloaded file"
+      },
+      "processed_sha256": "cd060638d68be8490cf1953458a0678b976b7264e80340d5c8c89153ac840151"
+    },
     "models": {
       "files": [
         {

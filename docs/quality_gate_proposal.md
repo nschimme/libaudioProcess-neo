@@ -420,6 +420,11 @@ with real loopback recordings not used here, before any audio of it is processed
    flag `--round2`. Without the flag its output is identical to the frozen §3h harness (checked on three cells, 4 instances, all extra streams,
    oracle and V8). With it, the oracle against itself gives zero deltas.
 
+**H8 and H9 sealed (2026-12-03, before variant 1; no library or scorer has processed them, nobody has listened to them, no level was measured; only file names, headers and durations were read).**
+- **H8:** AEC Challenge ICASSP 2021 blind set, `microsoft/AEC-Challenge` at `8f861f0f`, `datasets/blind_test_set/noisy` (added 2020-10-02, during that challenge). No archive exists; the 1000 git-LFS files (16 kHz mono) are pinned by the listing `scripts/holdout_h8_files.tsv` (each file's LFS SHA-256 and size; listing SHA-256 `184ab89e...6166`, 355 MB in all). 100 sessions: far-end single talk 200 pairs, double talk 200, near-end single talk 100 (with and without movement), 6.8-42.1 s. Processed hash `691c36f4...be62`.
+- **H9:** AEC Challenge ICASSP 2023 blind set, `blind_test_set_icassp2023.zip` (4.64 GB, SHA-256 `4eb15a85...b200`; its MD5 matches the one the repository README publishes). 48 kHz mono: far-end single talk 300 pairs, double talk 300, near-end single talk 200, 12.2-77.8 s; the 800 personalised-track enrolment clips are stored apart (`subset=enrl`) and are not AEC test material. Processed hash `cd060638...0151`.
+- No session of either set occurs in H3, H4 or the other set, so no clip was dropped. Both rebuild to the same processed hash. Licence: repository MIT; data provided as is under its sources' terms, with no restriction on evaluation found.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)

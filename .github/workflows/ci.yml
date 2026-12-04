@@ -16,7 +16,7 @@ on:
 
 # one run per branch: a push and the pull request of the same branch do not both run
 concurrency:
-  group: gate-${{ github.head_ref || github.ref }}
+  group: gate-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:

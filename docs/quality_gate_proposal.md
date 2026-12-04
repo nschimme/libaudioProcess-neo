@@ -614,6 +614,32 @@ Report-only AECMOS at 16 kHz (oracle / row 0 / V8): segment B echo 4.24 / 3.80 /
 Reading: releasing the gate costs V8's start-up and reconvergence protection (A2, A6) and exposes the weak echo removal on real recordings (A13).
 The no-echo streams with an unrelated speech or music loopback still lose near-speech quality (A11).
 
+### AEC round 2, variant 1 (counted 1 of 12): `add2ff9`, scored once
+Development steps before it (not scored on the full grid, subsets only, ledger in the round's work directory): V1 `fe50acd` (robust gradient,
+stable step normalisation §4.6 item 17, near/echo suppressor states, start-up coherence in place of the gate, lag-driven delay shift), V2 `27bbed3`
+(taps kept on delay shifts, §4.6 item 18), and `add2ff9` (partitioned-block frequency-domain Kalman filter as the single linear stage). Harness
+`--round2` (SHA-256 `c7fa8459...`), full grid, 8 instances, oracle `475278e`.
+
+| Criterion | Variant 1 `add2ff9` |
+|---|---|
+| A1 | pass; coupling cells 64.5 / 70.5 dB, equal to the oracle |
+| A2 | pass; worst 8k-d100 0.12 s (oracle 0.25 s) |
+| A3 | FAIL: Zimtohrli lower bounds 16k e0 -0.12, 16k e6 -0.28, 8k e0 -0.13, 8k e6 -0.30; near-speech gain passes in every cell |
+| A4 | FAIL in 8 cells, 3.1-5.8 dB below the oracle (16k-d100-e0; 8k-d60-e0/e6; 8k-d100-e0/e6; 8k-d180-e0; 16k-d60-e6-c0/c6) |
+| A5 | pass (level -0.00 to -0.02 dB) |
+| A6 | pass (reconvergence <= 0.50 s) |
+| A7, A8 | pass |
+| A11 | pass: level -0.00 to -0.07 dB; Zimtohrli mean delta +0.11 (16 kHz), +0.05 (8 kHz) |
+| A12 | pass (at the cap) |
+| A13 | FAIL. H3 16 kHz H-A1 lower bounds: st echo +0.03, dt echo -0.14, dt other -0.12, nst other -0.03. H-A2 median ERLE 8.7 vs 13.3 dB (16 kHz), 10.1 vs 15.4 dB (8 kHz). H4 at 16 kHz: st echo +0.41, dt echo +0.05, dt other -0.27, nst other +0.11; ERLE 7.3 vs 8.9 dB |
+| A14 | pass: median -0.00 dB, no clip below -1 dB (worst -0.3 dB) |
+| A9 | unit tests pass on the host, under ASan+UBSan and under qemu XBurstR2; ABI check passes; latency 160 / 80 samples. The defect sweep (call sizes, silence, full scale, create/free cycles) was not run |
+| A10 | FAIL on cycles: 1.07 x the oracle at 16 kHz, 1.07 x at 8 kHz (row 0 0.76 x). Heap 190 896 B vs 328 608 B, stack 5 208 B vs 17 696 B pass |
+
+Report-only AECMOS at 16 kHz (oracle / variant 1): segment A echo 4.34 / 4.57; segment B echo 4.24 / 4.11, other 1.62 / 1.70; segment D other 2.61 / 2.58.
+Reading: the Kalman stage fixes the synthetic convergence and path-change cells and the H4 echo, and keeps the near speaker on real recordings
+(A14, nst). Not yet: double talk on real recordings (A13) and on the harness (A3, A4), H3 ERLE (-4.6 dB against a -3 dB bound), and cycles.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

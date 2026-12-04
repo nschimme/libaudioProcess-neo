@@ -467,6 +467,13 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
   M2 − M0 +0.140 [+0.064, +0.218] (H3 16 kHz +0.080, H3 8 kHz +0.322, H4 16 kHz +0.056). **Decision: M2 replaces M0 in H-A2.** Median M2,
   oracle against `1f9ccdc`: 54.5 / 39.9 dB (H3 16 kHz), 50.9 / 41.6 (H3 8 kHz), 29.9 / 36.5 (H4 16 kHz). Per clip, oracle minus `1f9ccdc`:
   median +3.1, +7.3, 0.0 dB; a quarter or more of the clips have both libraries at the output floor. The bound is open (maintainer).
+- *Bound (maintainer's decision 2026-12-04; rule written before the cap is computed, after the rerun's medians were seen).* Beyond some level,
+  more cancellation is not heard, and the oracle reaches its high M2 by muting to near zero. Each clip's M2 is therefore capped at C, and H-A2 reads:
+  median over clips of min(M2, C) no more than 3 dB below the oracle's. C is set once, from the rerun's per-clip table (`results.csv`, development
+  data, all seven builds, the three groups pooled): for every C from 10 to 60 dB in 1 dB steps, fit AECMOS echo DMOS = a_clip + b·min(M2, C) by
+  least squares with one intercept per (group, clip); C is the value with the smallest residual sum of squares, rounded down to a whole dB. The
+  95 % interval of C (10 000 bootstrap resamples over clips within groups, seed 20261203) is reported. If the best C is at either end of the range
+  or b ≤ 0, the result goes to the maintainer instead. The same C applies to A13, H-A4 and H-A5 at every rate. It is never re-fitted on H8 or H9.
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 

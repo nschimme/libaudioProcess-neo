@@ -1,0 +1,488 @@
+#!/usr/bin/env python3
+"""AEC held-out scoring for H3 and H4 of docs/quality_gate_proposal.md section 3e (H-A1, H-A2, H-A3).
+
+  score_holdout_aec.py --data DIR --libdir DIR [--oracle 475278e] --cand COMMIT|bypass --out PREFIX --work DIR
+                       [--sets H3,H4] [--jobs 4] [--limit N] [--models DIR]
+  score_holdout_aec.py report --csv FILE [--noise-json FILE]       (re-print the verdicts from a per-file CSV)
+
+--data holds H3/ and H4/ as written by fetch_holdout.py (index.csv + FLAC), and models/ (aecmos.py and the onnx files, checked against
+scripts/holdout_manifest.json).  --cand bypass scores the raw microphone as a "candidate" (latency 0), a sanity floor.
+The libraries are built by commit with scripts/build_host_libs.sh when LIBDIR lacks lib_<commit>.so, and scripts/aec_driver.c is
+compiled as aec_harness.py does.  Output: PREFIX.csv (one row per pair, rate), PREFIX.md (report).
+
+Processing: lpb = far end, mic = near end; both resampled (resample_poly) from the native rate to the scoring rate (H3: 16, 8 kHz;
+H4: 48, 32, 16, 8 kHz), int16, create(rate, NULL), two 10 ms frames per call, output in place (aec_driver).  The output is advanced by
+the library's latency, measured per library and rate on a synthetic probe (far end silent, modulated-noise microphone; the
+cross-correlation of aec_harness.py measure_latency), so no held-out audio is used for it.  Near-end single-talk files also log the
+cross-correlation lag of output against microphone, and any more than 2 samples from the probe value is flagged.
+Scored portion (AECMOS README at the pinned commit): far-end single talk = last half of the clip; double talk = last
+(length_s - 15) / 2 s; near-end single talk = whole clip.  The same portion is used for ERLE.
+AECMOS: pinned aecmos.py (unchanged, imported; only its onnxruntime session is cached and made single-threaded), scenario markers
+st/nst/dt.  Model per row: 16 kHz model Run_1663915512 (v4, scenario marker) on H3 at 16 kHz (gated) and on H3 8 kHz, H4 16/8 kHz
+(report-only; lpb, mic and output resampled to 16 kHz, lpb and mic from the native files); fullband Run_1668423760 on H4 at 48 kHz
+(gated) and 32 kHz (report-only; output resampled to 48 kHz).  The AECMOS 20 s cap is the model script's own.
+ERLE (far-end single talk): 10 log10(sum mic^2 / max(sum out^2, N x 1 LSB^2)) over the scored portion, int16 scale, per file.
+Deltas are candidate - oracle per file; bootstrap: 10 000 resamples over files, seed 20261203, 95% percentile interval.
+Nothing here ever selects a constant.
+"""
+import os
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+import argparse, hashlib, importlib.util, json, subprocess, sys, time, types
+import numpy as np, pandas as pd, soundfile as sf, scipy.signal as sps
+from multiprocessing import Pool
+sys.dont_write_bytecode = True        # importing the pinned aecmos.py must not write __pycache__ into the hashed models/ tree
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SEED = 20261203
+CFG = {}
+ERLE_FLOOR = 1.0                      # LSB^2 per sample (section 3h amendment 1 item 3)
+RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000]}
+MODEL16, MODEL48 = "Run_1663915512_Stage_0.onnx", "Run_1668423760_Stage_0.onnx"
+SCEN = {"farend-singletalk": "st", "nearend-singletalk": "nst", "doubletalk": "dt"}
+SCEN_ORDER = ["farend-singletalk", "doubletalk", "nearend-singletalk"]
+GATED_MOS = {("H3", 16000): MODEL16, ("H4", 48000): MODEL48}         # AECMOS rows that are gated
+MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
+             ("H4", 16000): MODEL16, ("H4", 8000): MODEL16}
+GATED_ERLE = {("H3", 16000), ("H3", 8000), ("H4", 48000), ("H4", 32000)}
+MARGIN = -0.05
+_est, _sess = {}, {}
+
+
+# ---------------------------------------------------------------- build and driver
+def build(a):
+    libdir = os.path.abspath(a.libdir)
+    need = [c for c in (a.oracle, a.cand) if c != "bypass" and not os.path.exists(f"{libdir}/lib_{c}.so")]
+    if need:
+        subprocess.check_call([os.path.join(HERE, "build_host_libs.sh"), libdir] + need)
+    exe = os.path.join(libdir, "aec_driver")
+    src = os.path.join(HERE, "aec_driver.c")
+    if not os.path.exists(exe) or os.path.getmtime(exe) < os.path.getmtime(src):
+        subprocess.check_call(["gcc", "-O2", "-I" + os.path.join(HERE, "..", "src"), "-o", exe, src, "-ldl",
+                               "-Wl,--no-as-needed", "-lm"])
+    return exe, {nm: (None if c == "bypass" else f"{libdir}/lib_{c}.so") for nm, c in (("o", a.oracle), ("c", a.cand))}
+
+
+def run_lib(so, rate, far, mic, tag):
+    """int16 far/mic -> int16 output of the library (or the raw mic for bypass)."""
+    if so is None:
+        return mic.copy()
+    f, m, o = (f"{CFG['work']}/{tag}.{x}" for x in ("far", "mic", "out"))
+    far.astype("<i2").tofile(f)
+    mic.astype("<i2").tofile(m)
+    try:
+        subprocess.run([CFG["driver"], so, str(rate), "2", f, m, o], check=True, capture_output=True)
+        return np.fromfile(o, dtype="<i2")
+    finally:
+        for p in (f, m, o):
+            if os.path.exists(p):
+                os.remove(p)
+
+
+def probe_mic(rate, seed=20261203):
+    """Synthetic far-end-silent probe: modulated noise, about -25 dBFS RMS, 6 s (no held-out audio)."""
+    rng = np.random.default_rng(seed)
+    n = 6 * rate
+    x = rng.standard_normal(n)
+    env = np.abs(np.convolve(rng.standard_normal(n), np.ones(rate // 8) / (rate // 8), mode="same"))
+    x = x * (0.3 + env / env.max())
+    x = x / np.sqrt(np.mean(x ** 2)) * 10 ** (-25 / 20) * 32768
+    return np.clip(np.round(x), -32768, 32767).astype(np.int16)
+
+
+def corr_latency(mic, out, rate, a, b, maxlag):
+    c = sps.correlate(out[a:b + maxlag].astype(float), mic[a:b].astype(float), mode="valid", method="fft")
+    return int(np.argmax(c))
+
+
+def measure_latencies(libs):
+    """Per library and rate: latency (samples) and a function check on the probe: the output, advanced by the latency, must be a
+    copy of the far-silent microphone (relative error < 0.2) and a second run must be identical.  A library that fails this at a
+    rate does not process there (the shipped WebRTC wrapper returns the error of BufferFarend unchecked for frames of
+    80/160 samples only, and leaves its output buffer unset at 32 and 48 kHz)."""
+    lat, info = {}, {}
+    for nm, so in libs.items():
+        for rate in (16000, 8000, 32000, 48000):
+            if so is None:
+                lat[(nm, rate)] = 0
+                info[(nm, rate)] = dict(rel=0.0, det=True, ok=True)
+                continue
+            m = probe_mic(rate)
+            tag = f"probe_{nm}_{rate}_{os.getpid()}"
+            o = run_lib(so, rate, np.zeros_like(m), m, tag)
+            o2 = run_lib(so, rate, np.zeros_like(m), m, tag)
+            k = corr_latency(m, o, rate, rate, len(m) - rate // 4 - rate // 10, rate // 10)
+            n = len(m) - rate // 4
+            z = np.concatenate([o[k:], np.zeros(k, o.dtype)]).astype(float)
+            rel = float(np.sqrt(np.mean((z[:n] - m[:n]) ** 2) / np.mean(m[:n].astype(float) ** 2)))
+            det = bool(np.array_equal(o, o2))
+            lat[(nm, rate)] = k
+            info[(nm, rate)] = dict(rel=rel, det=det, ok=bool(det and rel < 0.2))
+    return lat, info
+
+
+# ---------------------------------------------------------------- AECMOS
+def load_aecmos():
+    models = CFG["models"]
+    spec = importlib.util.spec_from_file_location("aecmos_pinned", os.path.join(models, "aecmos.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    import onnxruntime as ort
+
+    def factory(path, *args, **kw):          # same model and math as aecmos.py; session cached, one thread
+        if path not in _sess:
+            o = ort.SessionOptions()
+            o.intra_op_num_threads = 1
+            o.inter_op_num_threads = 1
+            _sess[path] = ort.InferenceSession(path, o, providers=["CPUExecutionProvider"])
+        return _sess[path]
+    mod.ort = types.SimpleNamespace(InferenceSession=factory)
+    return mod
+
+
+def estimator(model):
+    if model not in _est:
+        mod = load_aecmos()
+        _est[model] = mod.AECMOSEstimator(os.path.join(CFG["models"], model))
+    return _est[model]
+
+
+def mos(model, talk, lpb, mic, enh, mr, start_s):
+    a = int(round(start_s * mr))
+    n = min(len(lpb), len(mic), len(enh))
+    sl = lambda x: np.asarray(x[a:n], dtype=np.float32)
+    e = estimator(model)
+    assert e.sampling_rate == mr
+    return e.run(talk, sl(lpb), sl(mic), sl(enh))
+
+
+# ---------------------------------------------------------------- one (pair, rate)
+def rs(x, to, fr):
+    return sps.resample_poly(x, to, fr) if to != fr else x
+
+
+def to_i16(x):
+    return np.clip(np.round(x * 32768), -32768, 32767).astype(np.int16)
+
+
+def portion_start(scen, L, notes):
+    """Start (s) of the scored portion for a clip of L seconds."""
+    if scen == "farend-singletalk":
+        return L / 2
+    if scen == "doubletalk":
+        if L > 15:
+            return L - (L - 15) / 2
+        notes.append("dt<=15s:whole")
+        return 0.0
+    return 0.0
+
+
+def lag_nst(out, mic, rate):
+    c = sps.correlate(out.astype(float), mic.astype(float), mode="full", method="fft")
+    lags = np.arange(-(len(mic) - 1), len(out))
+    m = (lags >= 0) & (lags <= rate // 10)
+    return int(lags[m][np.argmax(c[m])])
+
+
+def job(args):
+    row, rate = args
+    res = dict(set=row["set"], subset=row["subset"], pair=row["pair"], rate=rate, err="")
+    notes = []
+    try:
+        lpb, fs1 = sf.read(row["lpb"], dtype="float64")
+        mic, fs2 = sf.read(row["mic"], dtype="float64")
+        if lpb.ndim > 1 or mic.ndim > 1:
+            raise ValueError("not mono")
+        if fs1 != fs2:
+            raise ValueError(f"rate mismatch {fs1} {fs2}")
+        fs = fs1
+        if len(lpb) != len(mic):
+            notes.append(f"len lpb {len(lpb)} mic {len(mic)}")
+            n0 = min(len(lpb), len(mic))
+            lpb, mic = lpb[:n0], mic[:n0]
+        L = len(mic) / fs
+        start_s = portion_start(row["subset"], L, notes)
+        scen = SCEN[row["subset"]]
+        lpb_r, mic_r = to_i16(rs(lpb, rate, fs)), to_i16(rs(mic, rate, fs))
+        n = len(mic_r)
+        a = int(round(start_s * rate))
+        tag = f"{row['set']}_{row['pair']}_{rate}".replace("/", "_")
+        res.update(scen=scen, n=n, dur_s=round(L, 3), start_s=round(start_s, 3), native=fs)
+        e_in = float(np.sum(mic_r[a:].astype(np.float64) ** 2))
+        res["erle_raw_in"] = e_in
+        mr = 48000 if MOS_MODEL[(row["set"], rate)] == MODEL48 else 16000
+        model = MOS_MODEL[(row["set"], rate)]
+        res["model"] = model
+        lpb_m, mic_m = to_i16(rs(lpb, mr, fs)).astype(np.float64) / 32768, to_i16(rs(mic, mr, fs)).astype(np.float64) / 32768
+        for nm in "oc":
+            y = run_lib(CFG["libs"][nm], rate, lpb_r, mic_r, f"{tag}_{nm}")
+            if len(y) != n:
+                raise ValueError(f"output length {len(y)} != {n}")
+            lat = CFG["lat"][(nm, rate)]
+            z = np.concatenate([y[lat:], np.zeros(lat, y.dtype)])
+            res["lat_" + nm] = lat
+            if scen == "nst":
+                res["lag_" + nm] = lag_nst(y, mic_r, rate) if CFG["libs"][nm] is not None else 0
+            eo = float(np.sum(z[a:].astype(np.float64) ** 2))
+            N = n - a
+            res["erle_" + nm] = 10 * np.log10(max(e_in, 1.0) / max(eo, ERLE_FLOOR * N))
+            enh = rs(z.astype(np.float64) / 32768, mr, rate)
+            try:
+                echo, other = mos(model, scen, lpb_m, mic_m, enh, mr, start_s)
+                res["echo_" + nm], res["other_" + nm] = echo, other
+            except Exception as ex:
+                res["echo_" + nm] = res["other_" + nm] = np.nan
+                res["err"] += f"aecmos {nm}: {type(ex).__name__} {ex}; "
+    except Exception as ex:
+        res["err"] += f"{type(ex).__name__}: {ex}"
+    res["note"] = "; ".join(notes)
+    return res
+
+
+# ---------------------------------------------------------------- data and noise level
+def load_pairs(data, name):
+    df = pd.read_csv(f"{data}/{name}/index.csv", dtype=str, keep_default_na=False)
+    rows, bad = [], []
+    for (sub, pid), g in df.groupby(["subset", "pair_id"]):
+        r = {k: v for k, v in zip(g.role, g.path)}
+        if len(g) != 2 or set(r) != {"mic", "lpb"} or sub not in SCEN:
+            bad.append((sub, pid))
+            continue
+        rows.append(dict(set=name, subset=sub, pair=f"{sub}/{pid}", lpb=f"{data}/{name}/{r['lpb']}", mic=f"{data}/{name}/{r['mic']}"))
+    return rows, bad
+
+
+def noise_levels(rows_by_set):
+    """Amendment 2 item 5: the noise level of the far-end single-talk mic clips, from the input only (scored half).
+    Per clip: 10th percentile and median of the 20 ms frame RMS level (dBFS); then the distribution over clips."""
+    out, lines = {}, []
+    for name, rows in rows_by_set.items():
+        p10s, meds, fails = [], [], 0
+        for r in rows:
+            if r["subset"] != "farend-singletalk":
+                continue
+            try:
+                x, fs = sf.read(r["mic"], dtype="float64")
+                x = x[len(x) // 2:]
+                k = int(round(0.02 * fs))
+                f = x[:len(x) // k * k].reshape(-1, k)
+                lv = 10 * np.log10(np.mean(f ** 2, axis=1) + 1e-12)
+                p10s.append(np.percentile(lv, 10))
+                meds.append(np.median(lv))
+            except Exception:
+                fails += 1
+        if p10s:
+            q = lambda v: "min %.1f  p10 %.1f  p25 %.1f  median %.1f  p75 %.1f  max %.1f" % tuple(np.percentile(v, [0, 10, 25, 50, 75, 100]))
+            lines.append(f"{name} far-end single-talk mic, last half, 20 ms frame levels (dBFS), {len(p10s)} clips ({fails} unreadable):")
+            lines.append(f"  per-clip 10th-percentile frame level, over clips: {q(p10s)}")
+            lines.append(f"  per-clip median frame level, over clips:          {q(meds)}")
+            out[name] = dict(n=len(p10s), p10_median=float(np.median(p10s)), level_median=float(np.median(meds)))
+    return lines, out
+
+
+# ---------------------------------------------------------------- statistics
+def boot(x):
+    rng = np.random.default_rng(SEED)
+    x = np.asarray(x, dtype=float)
+    n = len(x)
+    m = x[rng.integers(0, n, (10000, n))].mean(1)
+    return np.percentile(m, [2.5, 97.5])
+
+
+def bstat(x):
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    if len(x) == 0:
+        return dict(n=0, mean=np.nan, med=np.nan, lo=np.nan, hi=np.nan)
+    lo, hi = boot(x)
+    return dict(n=len(x), mean=float(np.mean(x)), med=float(np.median(x)), lo=float(lo), hi=float(hi))
+
+
+def fs_(s):
+    return f"{s['mean']:+.4f} (median {s['med']:+.4f}) [{s['lo']:+.4f},{s['hi']:+.4f}]"
+
+
+def make_report(r, lat, info, noise_lines, meta):
+    L = []
+    P = L.append
+    ok = r[r.err == ""].copy()
+    P("# AEC held-out scoring (H-A1, H-A2, H-A3)\n")
+    for m in meta:
+        P(m)
+    P("\n## Noise level of the far-end single-talk microphone clips (from the input only, before any library output was scored)\n")
+    L.extend(["    " + s for s in noise_lines] or ["    (not available)"])
+    P("\n## Latency (samples), measured on the synthetic probe\n")
+    for (nm, rate), v in sorted(lat.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        i = info.get((nm, rate), {})
+        P(f"- {'oracle' if nm == 'o' else 'candidate'} {rate} Hz: {v}"
+          + (f"  (probe: relative error {i['rel']:.3f}, repeatable {i['det']}, functional {i['ok']})" if i else ""))
+    P("\n## Counts\n")
+    for (s, rate), g in r.groupby(["set", "rate"]):
+        P(f"- {s} {rate} Hz: {len(g)} rows, {int((g.err != '').sum())} failures; by scenario "
+          + ", ".join(f"{k} {int(v)}" for k, v in g[g.err == ''].groupby('subset').size().items()))
+    bad = r[r.err != ""]
+    for b in bad.itertuples():
+        P(f"  - FAIL {b.set} {b.rate} {b.pair}: {b.err}")
+    for b in ok[ok.note != ""].itertuples():
+        P(f"  - note {b.set} {b.rate} {b.pair}: {b.note}")
+    ok["d_echo"] = ok.echo_c - ok.echo_o
+    ok["d_other"] = ok.other_c - ok.other_o
+    ok["d_erle"] = ok.erle_c - ok.erle_o
+    verdict = []
+    for s in ("H3", "H4"):
+        for rate in RATES[s]:
+            g = ok[(ok.set == s) & (ok.rate == rate)]
+            if not len(g):
+                continue
+            mos_gated = (s, rate) in GATED_MOS
+            P(f"\n## {s} at {rate} Hz  (AECMOS {MOS_MODEL[(s, rate)].split('_Stage')[0]}: {'GATED' if mos_gated else 'report-only'}; ERLE: {'GATED' if (s, rate) in GATED_ERLE else 'report-only'})\n")
+            lbs = {}
+            for sub in SCEN_ORDER:
+                h = g[g.subset == sub]
+                if not len(h):
+                    continue
+                sc = SCEN[sub]
+                P(f"**{sub}** ({sc}), n={len(h)}: echo oracle {h.echo_o.mean():.3f} candidate {h.echo_c.mean():.3f}; "
+                  f"other oracle {h.other_o.mean():.3f} candidate {h.other_c.mean():.3f}")
+                se, so = bstat(h.d_echo), bstat(h.d_other)
+                gate_e = sc in ("st", "dt")
+                gate_o = sc in ("nst", "dt")
+                P(f"  - echo-DMOS delta {fs_(se)}{'  <- gated' if gate_e and mos_gated else ''}")
+                P(f"  - other-DMOS delta {fs_(so)}{'  <- gated' if gate_o and mos_gated else ''}")
+                if gate_e:
+                    lbs[(sc, "echo")] = se["lo"]
+                if gate_o:
+                    lbs[(sc, "other")] = so["lo"]
+                if sc == "st":
+                    sr_ = bstat(h.d_erle)
+                    P(f"  - ERLE (dB) oracle median {h.erle_o.median():.2f} candidate median {h.erle_c.median():.2f}; per-file delta {fs_(sr_)}")
+                if sc == "nst" and "lag_o" in h:
+                    for nm, nmx in (("o", "oracle"), ("c", "candidate")):
+                        k = CFG_LAT(lat, nm, rate)
+                        bad_ = h[(h["lag_" + nm] - k).abs() > 2]
+                        P(f"  - {nmx} output-to-mic lag on near-end single talk: known {k}, counts {h['lag_' + nm].value_counts().to_dict()}, flagged (>2 from known): {len(bad_)}")
+            inval = ""
+            if info and not info.get(("o", rate), {}).get("ok", True):
+                inval = f"  INVALID: the oracle does not process at {rate} Hz (probe output is not a repeatable copy of the input)"
+            if mos_gated:
+                p1 = all(v >= MARGIN for v in lbs.values())
+                detail = ", ".join(f"{k[0]} {k[1]} lb {v:+.4f}" for k, v in lbs.items())
+                nm = "H-A1" if s == "H3" else "H-A3 (AECMOS part)"
+                verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p1 else 'FAIL'}  [{detail}]{inval}")
+            st = g[g.subset == "farend-singletalk"]
+            if len(st):
+                mo, mc = float(st.erle_o.median()), float(st.erle_c.median())
+                p2 = mc >= mo - 3.0
+                nm = "H-A2" if s == "H3" else "H-A3 (ERLE part)"
+                gated = (s, rate) in GATED_ERLE
+                verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [median ERLE oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
+                               f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
+            if not mos_gated:
+                verdict.append(f"AECMOS ({s} {rate} Hz): report-only")
+    P("\n## Verdicts\n")
+    for v in verdict:
+        P("- " + v)
+    gated = [v for v in verdict if "report-only" not in v and "INVALID" not in v]
+    invalid = [v for v in verdict if "INVALID" in v and "report-only" not in v]
+    P("\nGated, valid: " + ("ALL PASS" if all("PASS" in v for v in gated) else "FAIL") + f" ({sum('PASS' in v for v in gated)} of {len(gated)}); "
+      f"gated but INVALID (oracle does not process): {len(invalid)}")
+    return "\n".join(L)
+
+
+def CFG_LAT(lat, nm, rate):
+    return lat.get((nm, rate))
+
+
+# ---------------------------------------------------------------- main
+def sha(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def check_models(models):
+    man = json.load(open(os.path.join(HERE, "holdout_manifest.json")))["sets"]["models"]["files"]
+    for e in man:
+        if e["name"] in ("aecmos.py", MODEL16, MODEL48):
+            if sha(os.path.join(models, e["name"])) != e["sha256"]:
+                raise SystemExit("model hash mismatch: " + e["name"])
+
+
+def cmd_score(a):
+    data = os.path.abspath(a.data)
+    work = os.path.abspath(a.work)
+    os.makedirs(work, exist_ok=True)
+    models = os.path.abspath(a.models or f"{data}/models")
+    check_models(models)
+    exe, libs = build(a)
+    CFG.update(work=work, driver=exe, libs=libs, models=models)
+    sets = a.sets.split(",")
+    rows_by_set, meta = {}, []
+    for s in sets:
+        rows, bad = load_pairs(data, s)
+        if a.limit:
+            rows = rows[::max(1, len(rows) // a.limit)][:a.limit]
+        rows_by_set[s] = rows
+        meta.append(f"- {s}: {len(rows)} pairs ({len(bad)} unpaired or unknown-scenario entries skipped: {bad[:5]})")
+    # amendment 2 item 5: noise level of the far-end single-talk clips, from the input only, before any output is scored
+    noise_lines, noise = noise_levels(rows_by_set)
+    print("\n".join(noise_lines), flush=True)
+    lat, info = measure_latencies(libs)
+    print("latencies:", {f"{'oracle' if k[0] == 'o' else 'cand'} {k[1]}": v for k, v in sorted(lat.items())}, flush=True)
+    print("probe:", {f"{'oracle' if k[0] == 'o' else 'cand'} {k[1]}": v for k, v in sorted(info.items())}, flush=True)
+    CFG["lat"] = lat
+    meta.append(f"- oracle {a.oracle}, candidate {a.cand}; data {data}; jobs {a.jobs}; models checked against holdout_manifest.json")
+    jobs = [(r, rate) for s in sets for r in rows_by_set[s] for rate in RATES[s]]
+    t = time.time()
+    with Pool(a.jobs) as p:
+        res = p.map(job, jobs, chunksize=1)
+    dt = time.time() - t
+    r = pd.DataFrame(res).sort_values(["set", "rate", "pair"], kind="stable").reset_index(drop=True)
+    for c in ("erle_raw_in",):
+        r = r.drop(columns=c)
+    r.to_csv(a.out + ".csv", index=False, float_format="%.6f")
+    print(f"done {len(res)} jobs in {dt:.0f} s -> {a.out}.csv", flush=True)
+    meta.append(f"- {len(res)} (pair, rate) jobs, {dt:.0f} s wall")
+    with open(a.out + ".md", "w") as f:
+        f.write(make_report(r, lat, info, noise_lines, meta) + "\n")
+    json.dump({"lat": {f"{k[0]}_{k[1]}": v for k, v in lat.items()}, "info": {f"{k[0]}_{k[1]}": v for k, v in info.items()}, "noise": noise}, open(a.out + ".json", "w"))
+    print(open(a.out + ".md").read())
+
+
+def cmd_report(a):
+    r = pd.read_csv(a.csv, keep_default_na=False, na_values=[""])
+    r["err"] = r.err.fillna("")
+    r["note"] = r.note.fillna("")
+    j = json.load(open(a.json)) if a.json else {"lat": {}, "noise": {}}
+    lat = {(k.split("_")[0], int(k.split("_")[1])): v for k, v in j["lat"].items()}
+    info = {(k.split("_")[0], int(k.split("_")[1])): v for k, v in j.get("info", {}).items()}
+    print(make_report(r, lat, info, [], ["- report regenerated from CSV"]))
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "report":
+        ap = argparse.ArgumentParser()
+        ap.add_argument("cmd")
+        ap.add_argument("--csv", required=True)
+        ap.add_argument("--json", default=None)
+        cmd_report(ap.parse_args())
+        return
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True)
+    ap.add_argument("--libdir", required=True)
+    ap.add_argument("--oracle", default="475278e")
+    ap.add_argument("--cand", required=True, help="commit, or 'bypass' (raw microphone)")
+    ap.add_argument("--out", required=True, help="prefix of the .csv, .md and .json outputs")
+    ap.add_argument("--work", required=True)
+    ap.add_argument("--sets", default="H3,H4")
+    ap.add_argument("--models", default=None)
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--limit", type=int, default=0)
+    cmd_score(ap.parse_args())
+
+
+if __name__ == "__main__":
+    main()

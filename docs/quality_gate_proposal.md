@@ -147,6 +147,15 @@ the referenced role moved to H5 and the fullband DNS dev set (the same clips at 
 from DEMAND; this project never tuned on DEMAND, so the set is unused here. Licence note: the DNS data keeps its sources' terms (DEMAND is CC BY-SA 3.0); the project only downloads it in CI and redistributes
 nothing.
 
+**Amendment (2026-12-03, before any H3 or H4 audio was processed by either library): H-A3 at 32 and 48 kHz.** The oracle does not process audio at
+32 or 48 kHz: it writes uninitialised memory into the output (architecture doc §4.6 item 15). This was found on the scorer's synthetic validation
+probe, not on held-out data. A criterion relative to that output is void, so at 48 and 32 kHz H-A3's oracle-relative clauses are replaced by report-only
+absolute figures for the candidate: fullband AECMOS echo and other DMOS per scenario at 48 kHz, and median far-end single-talk ERLE at 48 and
+32 kHz. The candidate's 16 kHz rows of H4 (resampled) are scored against the oracle as H-A1/H-A2 report-only rows. H-A1 and H-A2 on H3 at 16 and 8 kHz
+are unchanged. They include the known effect of amendment 2 item 5 of §3h (the oracle mutes background noise), which is not adjusted for.
+Scorer: `scripts/score_holdout_aec.py`, validated on synthetic FA/MK pairs before any sealed audio was processed. The oracle against itself gives zero deltas at 16 and 8 kHz, the candidate against itself
+gives zero at all rates, two runs give byte-identical results, and an unprocessed microphone scores far lower echo DMOS than either library.
+
 **Spent sets (added 2026-12-03, after the scoring of section 9):** H1, H2 and H5 are SPENT for release candidate G3 (`5f54018`): each was scored once, results in section 9. They stay SEALED against changing any constant: a later candidate that was tuned after reading section 9 can no longer use them as independent evidence. H3 and H4 are still sealed and unprocessed.
 
 ## 3f. Round 3 development rule (NS noise estimator; written 2026-12-03 before any round-3 build exists)

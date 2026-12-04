@@ -482,6 +482,21 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
   (code identical to the study's), gates on the capped median and keeps whole-portion ERLE as a report-only row; validated on the synthetic
   FA/MK set (self-deltas 0, byte-identical reruns, unprocessed microphone 0 dB) and against the study's per-clip M2 on its 50 clips (≤ 5e-7 dB).
 
+**Amendment 3 to §3i (2026-12-04, maintainer's decision; after development steps 6-8 on the H3/H4 subsets, before any further counted run and before H8 or H9 is processed): double talk judged on echo and near speech together.**
+1. *Change.* In H-A1 wherever it is gated (A13 on H3 and H4 at 16 kHz, H-A4, H-A5; H-A3 at 48 kHz stays report-only), the two double-talk
+   clauses are replaced by: (a) the lower bound of the mean per-clip delta of (echo DMOS + other DMOS)/2 is ≥ -0.05, and (b) the lower bound of the
+   other-DMOS delta alone is ≥ -0.15. Bootstrap as before (paired, over clips, 10 000 resamples, seed 20261203). The far-end single-talk echo clause
+   and the near-end single-talk other clause are unchanged. Both separate double-talk deltas stay in every report.
+2. *Why.* On real recordings the double-talk deficit is a trade, not a distortion. On the first 50 H4 double-talk clips, on the 26 where the oracle
+   barely cancels (whole-portion ERLE < 3 dB; its output is close to the microphone), the development build removes the echo (echo delta +1.16) and
+   loses near speech (other delta -0.57, with some 0.5 s windows of silence); on the other 24 both deltas are positive (+0.19, +0.13). Over the 50
+   clips: echo +0.69, other -0.24 (H3 16 kHz: +0.04, +0.02). The per-clip echo and other deltas correlate at -0.82, and every change tried in steps
+   6-8 moved along that line. Gating each dimension alone requires keeping echo the oracle keeps, which is not "better than the oracle".
+3. *Guard.* (b) keeps a build from passing by muting the near speaker. Its bound (-0.15) was set after the figures above were known; the
+   development build `4c5f44e` does not meet it on the H4 subset (lb -0.495 at n = 50), so it does not pass that build.
+4. *Re-scoring.* Row 0 and variant 1 are re-scored on H-A1 from their existing per-file results (no audio is reprocessed) and the results added to
+   §6; not new counted variants. The scorer change and its hash are recorded here before any counted run.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)

@@ -83,17 +83,16 @@
 #ifndef AEC_OD_ECHO
 #define AEC_OD_ECHO         2.5f
 #endif
-/* 16 kHz only (measured there, like the per-bin overdrive weighting below): a higher overdrive floor while the near-speech state is off
- * lowers the echo that passes in double talk, and so what is left in the first 0.1 s after near speech stops; and the suppressor stays
- * on for this long after the last far signal, so the echo of a pause inside far speech does not pass the linear stage alone
- * (recovery after double talk, harness A4, noise-free). */
-#ifndef AEC_OD_ECHO16
-#define AEC_OD_ECHO16       2.9f
-#endif
-#ifndef AEC_HANG16_S
-#define AEC_HANG16_S        0.25f
-#endif
+/* 16 kHz only (measured there, like the per-bin overdrive weighting below): the overdrive floor while the near-speech state is off.
+ * It is lower than at the other rates, because the averaged second filter below leaves less echo in double talk to be suppressed. */
+#define AEC_OD_ECHO16       2.0f
 /* near-speech state: the error is coherent with the microphone (c_de) and the microphone is not coherent with the echo (c_avg) */
+/* Second, slowly averaged copy of the filter taps (15 kHz < fs < 17 kHz): the Kalman filter assumes a fast-moving echo path, which
+ * keeps its gain high in double talk; the output is taken from whichever of the two has the lower smoothed error power. */
+#define AEC_AVG_ALPHA       0.01f   /* weight of the new taps per block in the average */
+#define AEC_AVG_EVERY       4       /* the average is updated every this many blocks (weight scaled) */
+#define AEC_AVG_SEL_S       0.1f    /* smoothing time of the error powers the choice is made from, seconds */
+#define AEC_AVG_GATE        0.7f    /* the taps are averaged only while the filter itself has less than this share of the average's error power */
 #define AEC_NS_SET_DE       0.95f
 #define AEC_NS_SET_XD       0.10f
 #define AEC_NS_CLR_DE       0.90f
@@ -200,6 +199,10 @@ struct aec_state {
 	/* Split-complex adaptive filter weights: W_re[p][k], W_im[p][k] */
 	float W_re[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
 	float W_im[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
+	float W2_re[AEC_NUM_PARTITIONS][AEC_MAX_BINS];   /* averaged taps (avg_on only) */
+	float W2_im[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
+	float sel_sf, sel_ss, k_sel;
+	int avg_on, avg_cnt;
 
 	/* Kalman filter state of the echo filter: diagonal state-error covariance per partition and bin, smoothed
 	 * error power, and the observation-noise PSD estimate */
@@ -266,7 +269,6 @@ struct aec_state {
 	float Sdd[AEC_MAX_BINS], See[AEC_MAX_BINS], Syy[AEC_MAX_BINS];
 	float Sde_re[AEC_MAX_BINS], Sde_im[AEC_MAX_BINS];
 	int   far_hang;
-	int   far_hang_extra;   /* blocks added to the far hang (16 kHz only) */
 	int   near_state;
 	int   lag_prev, lag_same;
 	float cxd_avg;
@@ -281,7 +283,8 @@ struct aec_state {
 	float near_gain;
 	/* per-block scratch, kept here so that the process call stays small on the stack */
 	struct {
-		float x_time[AEC_MAX_FFT_LEN], y_time[AEC_MAX_FFT_LEN];
+		float x_time[AEC_MAX_FFT_LEN], y_time[AEC_MAX_FFT_LEN], y2_time[AEC_MAX_FFT_LEN];
+		float Y2_re[AEC_MAX_BINS], Y2_im[AEC_MAX_BINS], Hf_re[AEC_MAX_BINS], Hf_im[AEC_MAX_BINS];
 		float d_time[AEC_MAX_FFT_LEN], yl_time[AEC_MAX_FFT_LEN];
 		float e_time[AEC_MAX_FFT_LEN], w_time[AEC_MAX_FFT_LEN], ft[AEC_MAX_FFT_LEN];
 		float e_linear[AEC_MAX_BLOCK_LEN], blk[AEC_MAX_BLOCK_LEN];
@@ -414,10 +417,14 @@ static void aec_move_taps(struct aec_state *st, int parts)
 			memcpy(st->W_re[p], st->W_re[p + parts], sizeof(st->W_re[p]));
 			memcpy(st->W_im[p], st->W_im[p + parts], sizeof(st->W_im[p]));
 			memcpy(st->Pk[p], st->Pk[p + parts], sizeof(st->Pk[p]));
+			memcpy(st->W2_re[p], st->W2_re[p + parts], sizeof(st->W2_re[p]));
+			memcpy(st->W2_im[p], st->W2_im[p + parts], sizeof(st->W2_im[p]));
 		}
 		for (int p = (P - parts > 0 ? P - parts : 0); p < P; p++) {
 			memset(st->W_re[p], 0, sizeof(st->W_re[p]));
 			memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+			memset(st->W2_re[p], 0, sizeof(st->W2_re[p]));
+			memset(st->W2_im[p], 0, sizeof(st->W2_im[p]));
 			for (int k = 0; k < AEC_MAX_BINS; k++) st->Pk[p][k] = AEC_KF_P0;
 		}
 	} else if (parts < 0) {
@@ -426,10 +433,14 @@ static void aec_move_taps(struct aec_state *st, int parts)
 			memcpy(st->W_re[p], st->W_re[p - q], sizeof(st->W_re[p]));
 			memcpy(st->W_im[p], st->W_im[p - q], sizeof(st->W_im[p]));
 			memcpy(st->Pk[p], st->Pk[p - q], sizeof(st->Pk[p]));
+			memcpy(st->W2_re[p], st->W2_re[p - q], sizeof(st->W2_re[p]));
+			memcpy(st->W2_im[p], st->W2_im[p - q], sizeof(st->W2_im[p]));
 		}
 		for (int p = 0; p < (q < P ? q : P); p++) {
 			memset(st->W_re[p], 0, sizeof(st->W_re[p]));
 			memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+			memset(st->W2_re[p], 0, sizeof(st->W2_re[p]));
+			memset(st->W2_im[p], 0, sizeof(st->W2_im[p]));
 			for (int k = 0; k < AEC_MAX_BINS; k++) st->Pk[p][k] = AEC_KF_P0;
 		}
 	}
@@ -454,6 +465,8 @@ static void aec_wipe(struct aec_state *st)
 	aec_kf_reset(st);
 	memset(st->W_re, 0, sizeof(st->W_re));
 	memset(st->W_im, 0, sizeof(st->W_im));
+	memset(st->W2_re, 0, sizeof(st->W2_re));
+	memset(st->W2_im, 0, sizeof(st->W2_im));
 	memset(st->X_re, 0, sizeof(st->X_re));
 	memset(st->X_im, 0, sizeof(st->X_im));
 	memset(st->X_pw, 0, sizeof(st->X_pw));
@@ -466,7 +479,7 @@ static void aec_wipe(struct aec_state *st)
  * of each partition and bin follow a random walk W(t+1) = A W(t) + v with the variance of v equal to
  * (1 - A^2) (|W|^2 + rho mean|W|^2). S is the state uncertainty projected into the error domain. The loop runs per
  * bin over the partitions (the sums stay in registers); the history is a ring, walked in two segments. */
-static inline __attribute__((always_inline)) void aec_conv_kf(struct aec_state *st, const int kf, float *Y_re, float *Y_im)
+static inline __attribute__((always_inline)) void aec_conv_kf(struct aec_state *st, const int kf, const int avg, float *Y_re, float *Y_im)
 {
 	const int K = st->num_bins, P = st->num_partitions;
 	float *const S = st->sc.nsum, *const pmx = st->sc.F_im, *const cst = st->sc.cst;
@@ -483,7 +496,7 @@ static inline __attribute__((always_inline)) void aec_conv_kf(struct aec_state *
 	}
 	const int p_split = P - st->x_pos;   /* partitions p < p_split sit in ring slots x_pos + p, the rest in slots p - p_split */
 	for (int k = 0; k < K; k++) {
-		float yr = 0.0f, yi = 0.0f, s = 0.0f, wb = 0.0f;
+		float yr = 0.0f, yi = 0.0f, s = 0.0f, wb = 0.0f, y2r = 0.0f, y2i = 0.0f;
 		const float pm = pmx[k], ck = cst[k];
 		for (int seg = 0; seg < 2; seg++) {
 			const int p0 = seg ? p_split : 0, p1 = seg ? P : p_split, d = seg ? -p_split : st->x_pos;
@@ -492,6 +505,11 @@ static inline __attribute__((always_inline)) void aec_conv_kf(struct aec_state *
 				const float wr = st->W_re[p][k], wi = st->W_im[p][k];
 				yr += xr * wr - xi * wi;
 				yi += xr * wi + xi * wr;
+				if (avg) {
+					const float w2r = st->W2_re[p][k], w2i = st->W2_im[p][k];
+					y2r += xr * w2r - xi * w2i;
+					y2i += xr * w2i + xi * w2r;
+				}
 				if (kf) {
 					const float pk = st->Pk[p][k];
 					const float w2 = wr * wr + wi * wi;
@@ -507,6 +525,10 @@ static inline __attribute__((always_inline)) void aec_conv_kf(struct aec_state *
 		}
 		Y_re[k] = yr;
 		Y_im[k] = yi;
+		if (avg) {
+			st->sc.Y2_re[k] = y2r;
+			st->sc.Y2_im[k] = y2i;
+		}
 		if (kf) {
 			S[k] = s;
 			wbar[k] = wb;
@@ -574,10 +596,13 @@ static void pbfdaf_process_block(struct aec_state *st,
 	float far_energy = 0.0f;
 	for (int i = 0; i < L; i++)
 		far_energy += far_block[i] * far_block[i];
-	if (far_energy > st->far_pow_thd)
-		aec_conv_kf(st, 1, Y_re, Y_im);
-	else
-		aec_conv_kf(st, 0, Y_re, Y_im);
+	if (far_energy > st->far_pow_thd) {
+		if (st->avg_on) aec_conv_kf(st, 1, 1, Y_re, Y_im);
+		else aec_conv_kf(st, 1, 0, Y_re, Y_im);
+	} else {
+		if (st->avg_on) aec_conv_kf(st, 0, 1, Y_re, Y_im);
+		else aec_conv_kf(st, 0, 0, Y_re, Y_im);
+	}
 
 	/* 3. Inverse transform of the echo estimate */
 	float *const y_time = st->sc.y_time;
@@ -589,6 +614,26 @@ static void pbfdaf_process_block(struct aec_state *st,
 		y_time[i] *= ifft_scale;
 	}
 
+	/* yv is the echo estimate that is subtracted: the filter's own, or at 16 kHz the averaged copy's while its smoothed error
+	 * power over the last 0.1 s is the lower (the average holds the echo path through double talk, the filter follows changes) */
+	const float *yv = y_time;
+	bool use2 = false;
+	if (st->avg_on) {
+		float *const y2_time = st->sc.y2_time;
+		audio_process_rdft_inverse(N, st->sc.Y2_re, st->sc.Y2_im, y2_time);
+		float e1 = 0.0f, e2 = 0.0f;
+		for (int i = 0; i < L; i++) {
+			y2_time[L + i] *= ifft_scale;
+			const float d1 = near_block[i] - y_time[L + i], d2 = near_block[i] - y2_time[L + i];
+			e1 += d1 * d1;
+			e2 += d2 * d2;
+		}
+		st->sel_sf = st->k_sel * st->sel_sf + (1.0f - st->k_sel) * e1;
+		st->sel_ss = st->k_sel * st->sel_ss + (1.0f - st->k_sel) * e2;
+		use2 = st->sel_ss < st->sel_sf;
+		if (use2) yv = y2_time;
+	}
+
 	float *const e_linear = st->sc.e_linear;
 	float near_energy = 0.0f;
 	float res_energy = 0.0f;   /* residual */
@@ -597,10 +642,10 @@ static void pbfdaf_process_block(struct aec_state *st,
 	#pragma GCC ivdep
 	for (int i = 0; i < L; i++) {
 		float d_val = near_block[i];
-		float eb = d_val - y_time[L + i];
+		float eb = d_val - yv[L + i];
 		e_linear[i] = eb;
 		res_energy += eb * eb;
-		yb_energy += y_time[L + i] * y_time[L + i];
+		yb_energy += yv[L + i] * yv[L + i];
 		near_energy += d_val * d_val;
 	}
 
@@ -625,7 +670,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 	memset(d_time, 0, L * sizeof(float));
 	memset(yl_time, 0, L * sizeof(float));
 	memcpy(d_time + L, near_block, L * sizeof(float));
-	memcpy(yl_time + L, y_time + L, L * sizeof(float));
+	memcpy(yl_time + L, yv + L, L * sizeof(float));
 
 	float *const D_re = st->sc.D_re, *const D_im = st->sc.D_im;
 	float *const E_re = st->sc.E_re, *const E_im = st->sc.E_im;
@@ -635,11 +680,25 @@ static void pbfdaf_process_block(struct aec_state *st,
 	/* the transform is linear and the three signals share a zero first half: background error Eb = D - H, and the
 	 * matched-frame error E is that, or the microphone itself when the output guard bypasses the filter */
 	float *const Eb_re = st->sc.Eb_re, *const Eb_im = st->sc.Eb_im;
-	for (int k = 0; k < K; k++) {
-		Eb_re[k] = D_re[k] - H_re[k];
-		Eb_im[k] = D_im[k] - H_im[k];
-		E_re[k] = guard ? D_re[k] : Eb_re[k];
-		E_im[k] = guard ? D_im[k] : Eb_im[k];
+	if (use2) {
+		/* the filter keeps adapting on its own error (Eb), not on the averaged copy's, so that it does not lock onto the average */
+		float *const Hf_re = st->sc.Hf_re, *const Hf_im = st->sc.Hf_im;
+		memset(yl_time, 0, L * sizeof(float));
+		memcpy(yl_time + L, y_time + L, L * sizeof(float));
+		audio_process_rdft_forward(N, yl_time, Hf_re, Hf_im);
+		for (int k = 0; k < K; k++) {
+			Eb_re[k] = D_re[k] - Hf_re[k];
+			Eb_im[k] = D_im[k] - Hf_im[k];
+			E_re[k] = guard ? D_re[k] : D_re[k] - H_re[k];
+			E_im[k] = guard ? D_im[k] : D_im[k] - H_im[k];
+		}
+	} else {
+		for (int k = 0; k < K; k++) {
+			Eb_re[k] = D_re[k] - H_re[k];
+			Eb_im[k] = D_im[k] - H_im[k];
+			E_re[k] = guard ? D_re[k] : Eb_re[k];
+			E_im[k] = guard ? D_im[k] : Eb_im[k];
+		}
 	}
 
 	const float fs = (float)st->sample_rate;
@@ -673,7 +732,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		far_sig = far_active && (st->far_lvl > AEC_FAR_SNR * fl || st->far_lvl > fl_max);
 	}
 	if (far_sig)
-		st->far_hang = P + st->far_hang_extra;
+		st->far_hang = P;
 	else if (st->far_hang > 0)
 		st->far_hang--;
 
@@ -713,6 +772,18 @@ static void pbfdaf_process_block(struct aec_state *st,
 	/* 6. Filter adaptation in frequency domain */
 	if (far_active) {
 		aec_kf_update(st, Eb_re, Eb_im);
+		/* the average follows the filter only while the filter is clearly the better of the two (single talk, where the path is observed) */
+		if (st->avg_on && ++st->avg_cnt >= AEC_AVG_EVERY) {
+			st->avg_cnt = 0;
+			if (st->sel_sf < AEC_AVG_GATE * st->sel_ss) {
+				const float al = AEC_AVG_ALPHA * (float)AEC_AVG_EVERY;
+				for (int p = 0; p < P; p++)
+					for (int k = 0; k < K; k++) {
+						st->W2_re[p][k] += al * (st->W_re[p][k] - st->W2_re[p][k]);
+						st->W2_im[p][k] += al * (st->W_im[p][k] - st->W2_im[p][k]);
+					}
+			}
+		}
 
 		/* Constrain ONE partition per block, round robin (zero the
 		 * uncausal half of its impulse response). All partitions get the
@@ -1251,12 +1322,12 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 		st->k_ag = expf(-(float)st->block_len / ((float)sample_rate * AEC_GAM_MS * 0.001f));
 	}
 	st->kf_a2 = powf(AEC_KF_A2REF, ((float)st->block_len / (float)sample_rate) / 0.004f);
+	st->avg_on = (sample_rate > AEC_OD_MINFS && sample_rate < AEC_OD_MAXFS);
+	st->k_sel = expf(-(float)st->block_len / ((float)sample_rate * AEC_AVG_SEL_S));
 	aec_kf_reset(st);
 	for (int k = 0; k < AEC_MAX_BINS; k++) st->PEs[k] = 0.0f;
 	st->lag_acc = -1;
 	st->far_pow_thd = (cfg.user_mode && cfg.far_pow_thd > 0.0f) ? cfg.far_pow_thd : 50.0f;
-	st->far_hang_extra = (sample_rate > AEC_OD_MINFS && sample_rate < AEC_OD_MAXFS) ?
-		(int)(AEC_HANG16_S * (float)sample_rate / (float)st->block_len) : 0;
 	st->safe_suppression = (cfg.user_mode && cfg.safe_suppression > 0.0f) ? cfg.safe_suppression : 1.0f;
 	st->chassis_margin_db = 4.5f;
 

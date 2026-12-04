@@ -51,6 +51,8 @@ MODEL16, MODEL48 = "Run_1663915512_Stage_0.onnx", "Run_1668423760_Stage_0.onnx"
 SCEN = {"farend-singletalk": "st", "nearend-singletalk": "nst", "doubletalk": "dt"}
 SCEN_ORDER = ["farend-singletalk", "doubletalk", "nearend-singletalk"]
 GATED_MOS = {("H3", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
+A13_ROWS = {("H4", 16000)}            # section 3i A13: H4 at 16 kHz is also gated for H-A1 and H-A2 (explicit view; the 3e labels above are kept)
+DT_OTHER_GUARD = -0.15                # section 3i amendment 3: lower bound of the double-talk other-DMOS delta alone
 ABS_RATES = (32000, 48000)            # the oracle writes uninitialised memory there (section 4.6 item 15): candidate only, absolute figures
 MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
              ("H4", 16000): MODEL16, ("H4", 8000): MODEL16}
@@ -416,6 +418,7 @@ def make_report(r, lat, info, noise_lines, meta):
             if not len(g):
                 continue
             mos_gated = (s, rate) in GATED_MOS
+            a13 = (s, rate) in A13_ROWS
             if rate in ABS_RATES:
                 P(f"\n## {s} at {rate} Hz  (candidate only, absolute figures, report-only; the oracle is not run at this rate)\n")
                 for sub in SCEN_ORDER:
@@ -443,14 +446,23 @@ def make_report(r, lat, info, noise_lines, meta):
                 P(f"**{sub}** ({sc}), n={len(h)}: echo oracle {h.echo_o.mean():.3f} candidate {h.echo_c.mean():.3f}; "
                   f"other oracle {h.other_o.mean():.3f} candidate {h.other_c.mean():.3f}")
                 se, so = bstat(h.d_echo), bstat(h.d_other)
-                gate_e = sc in ("st", "dt")
-                gate_o = sc in ("nst", "dt")
-                P(f"  - echo-DMOS delta {fs_(se)}{'  <- gated' if gate_e and mos_gated else ''}")
-                P(f"  - other-DMOS delta {fs_(so)}{'  <- gated' if gate_o and mos_gated else ''}")
-                if gate_e:
-                    lbs[(sc, "echo")] = se["lo"]
-                if gate_o:
-                    lbs[(sc, "other")] = so["lo"]
+                gv = mos_gated or a13
+                gtag = "  <- gated" if mos_gated else ("  <- gated (section 3i A13)" if a13 else "")
+                if sc == "dt":
+                    # section 3i amendment 3: (a) combined (echo+other)/2 per-clip delta, (b) other delta alone as a guard
+                    sd = bstat((h.d_echo + h.d_other) / 2)
+                    P(f"  - echo-DMOS delta {fs_(se)}  (separate, reported)")
+                    P(f"  - other-DMOS delta {fs_(so)}{'  <- gated, guard ' + format(DT_OTHER_GUARD, '+.2f') if gv else '  (guard ' + format(DT_OTHER_GUARD, '+.2f') + ')'}")
+                    P(f"  - combined (echo+other)/2 per-clip delta {fs_(sd)}{gtag}")
+                    lbs[("dt", "combined")] = (sd["lo"], MARGIN)
+                    lbs[("dt", "other (guard)")] = (so["lo"], DT_OTHER_GUARD)
+                else:
+                    P(f"  - echo-DMOS delta {fs_(se)}{gtag if sc == 'st' else ''}")
+                    P(f"  - other-DMOS delta {fs_(so)}{gtag if sc == 'nst' else ''}")
+                    if sc == "st":
+                        lbs[(sc, "echo")] = (se["lo"], MARGIN)
+                    if sc == "nst":
+                        lbs[(sc, "other")] = (so["lo"], MARGIN)
                 if sc == "st":
                     sr_ = bstat(h.d_erle)
                     if has_m2:
@@ -470,10 +482,11 @@ def make_report(r, lat, info, noise_lines, meta):
                         bad_ = h[(h["lag_" + nm] - k).abs() > 2]
                         P(f"  - {nmx} output-to-mic lag on near-end single talk: known {k}, counts {h['lag_' + nm].value_counts().to_dict()}, flagged (>2 from known): {len(bad_)}")
             inval = ""
-            if mos_gated:
-                p1 = all(v >= MARGIN for v in lbs.values())
-                detail = ", ".join(f"{k[0]} {k[1]} lb {v:+.4f}" for k, v in lbs.items())
-                nm = "H-A1"
+            if mos_gated or a13:
+                p1 = all(v >= b for v, b in lbs.values())
+                order = [("st", "echo"), ("dt", "combined"), ("dt", "other (guard)"), ("nst", "other")]
+                detail = ", ".join(f"{k[0]} {k[1]} lb {lbs[k][0]:+.4f}" for k in order if k in lbs)
+                nm = "H-A1" if mos_gated else "A13 H-A1"
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p1 else 'FAIL'}  [{detail}]{inval}")
             st = g[g.subset == "farend-singletalk"]
             if len(st):
@@ -488,6 +501,9 @@ def make_report(r, lat, info, noise_lines, meta):
                 gated = (s, rate) in GATED_ERLE
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
                                f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
+                if a13:
+                    verdict.append(f"A13 H-A2 ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
+                                   f"difference {mc - mo:+.2f} dB, bound -3]  (section 3i A13 view)")
             if not mos_gated:
                 verdict.append(f"AECMOS ({s} {rate} Hz): report-only")
     P("\n## Verdicts\n")

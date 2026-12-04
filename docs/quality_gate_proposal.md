@@ -496,6 +496,8 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
    development build `4c5f44e` does not meet it on the H4 subset (lb -0.495 at n = 50), so it does not pass that build.
 4. *Re-scoring.* Row 0 and variant 1 are re-scored on H-A1 from their existing per-file results (no audio is reprocessed) and the results added to
    §6; not new counted variants. The scorer change and its hash are recorded here before any counted run.
+5. *Scorer:* `scripts/score_holdout_aec.py` SHA-256 `0c178d3e...3af4` (adds explicit §3i A13 verdict lines for H4 at 16 kHz). Validated on the
+   synthetic FA/MK set (oracle against itself: all lower bounds +0.0000, pass; two runs byte-identical).
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
@@ -726,6 +728,16 @@ at the cap on 190, 216, 183 of 300 clips), so the bound is a candidate median �
 Whole-portion ERLE medians (report-only), oracle 13.3 / 15.4 / 8.9 dB; `1f9ccdc` 9.4 / 9.8 / 8.1. Variant 1's A13 verdict changes on H-A2 only (now
 pass); its other A13 failures stand. Reading: the median gate passes the current builds because half the clips sit at the cap for both libraries;
 on the clips below the cap the oracle still removes more far-coherent echo (mean delta -4 to -5 dB on H3), which is development work, not a pass.
+
+### AEC round 2, H-A1 re-scored under §3i amendment 3 (from the existing per-file results; no audio reprocessed; not new counted variants)
+Lower bounds (gate: st echo, dt combined, nst other ≥ -0.05; dt other ≥ -0.15). H-A2 for these builds is in the table above.
+
+| Build | Row | st echo | dt echo (reported) | dt other (guard) | dt combined mean [lb] | nst other | H-A1 |
+|---|---|---|---|---|---|---|---|
+| row 0 `fde2665` | H3 16 kHz | -0.377 | -0.713 | -0.249 | -0.401 [-0.449] | -0.568 | FAIL |
+| row 0 `fde2665` | H4 16 kHz | +0.072 | -0.583 | -0.338 | -0.377 [-0.428] | -0.057 | FAIL |
+| variant 1 `add2ff9` | H3 16 kHz | +0.032 | -0.136 | -0.115 | -0.079 [-0.112] | -0.028 | FAIL (combined) |
+| variant 1 `add2ff9` | H4 16 kHz | +0.408 | +0.046 | -0.270 | -0.042 [-0.077] | +0.105 | FAIL (combined, guard) |
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

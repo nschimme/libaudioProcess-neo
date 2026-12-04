@@ -1364,6 +1364,11 @@ static void test_aec_delay_paths(void)
 	for (int i = 0; i < 3; i++)
 		ASSERT_TRUE(aec_erle(16000, delays[i]) > 15.0, "AEC cancels a broadband echo (ERLE > 15 dB) at 16 kHz");
 	ASSERT_TRUE(aec_erle(8000, 100) > 15.0, "AEC cancels a broadband echo (ERLE > 15 dB) at 8 kHz");
+	/* echo beyond the filter span (32 partitions = 128 ms at 16 kHz): the delay tracker must move the delay
+	 * on the strength of the independent lag estimate, because the filter itself shows no echo peak */
+	ASSERT_TRUE(aec_erle(16000, 200) > 15.0, "AEC cancels a broadband echo beyond the filter span (200 ms, ERLE > 15 dB) at 16 kHz");
+	ASSERT_TRUE(aec_erle(16000, 260) > 15.0, "AEC cancels a broadband echo beyond the filter span (260 ms, ERLE > 15 dB) at 16 kHz");
+	ASSERT_TRUE(aec_erle(8000, 300) > 15.0, "AEC cancels a broadband echo beyond the filter span (300 ms, ERLE > 15 dB) at 8 kHz");
 
 	/* far end silent: the near end passes unchanged (apart from the added latency) */
 	const int rate = 16000, n = rate * 3;

@@ -80,6 +80,26 @@
 #endif
 #define AEC_LAG_WIN         12      /* far-active blocks a challenger lag must lead */
 #define AEC_LAG_MARGIN      0.05f   /* by this much correlation */
+#ifndef AEC_OD_ECHO
+#define AEC_OD_ECHO         3.0f  /* least exponent of the suppressor gain while the block is echo dominated (no near-speech state) */
+#endif
+/* near-speech state: the error is coherent with the microphone (c_de) and the microphone is not coherent with the echo (c_avg) */
+#define AEC_NS_SET_DE       0.95f
+#define AEC_NS_SET_XD       0.10f
+#define AEC_NS_CLR_DE       0.90f
+#define AEC_NS_CLR_XD       0.25f
+/* echo memory: coherence peaks of the far end with the microphone above AEC_EM_THR count as echo for this long (0.25 / AEC_EM_DEC s) */
+#define AEC_EM_THR          0.25f
+#define AEC_EM_DEC          0.075f
+#ifndef AEC_ERR_CLIP
+#define AEC_ERR_CLIP        1e-5f /* |E| / (P * far power) above this is scaled down in the gradient (robust update) */
+#endif
+#ifndef AEC_XD_EVID
+#define AEC_XD_EVID         0.6f  /* far-near coherence at the estimated lag that counts as echo evidence before the filter cancels */
+#endif
+#ifndef AEC_LAG_CONFIRM
+#define AEC_LAG_CONFIRM     40    /* delay checks with the same accepted lag before a lag beyond the filter span moves the delay */
+#endif
 #ifndef AEC_MU0
 #define AEC_MU0             0.4f
 #endif
@@ -138,6 +158,7 @@ struct aec_state {
 	int delay_base;      /* configured delay, the floor for the tracked one */
 	int last_shift;      /* samples added by the last shift */
 	int since_shift;     /* adapting blocks since that shift, 0 when none is pending */
+	int verify_len;      /* adapting blocks after that shift before it is judged */
 	int low_count;       /* adapting blocks in a row with poor linear cancellation */
 	int holdoff;         /* adapting blocks left without tracking */
 	float acc_near;      /* smoothed near-end energy while adapting */
@@ -158,8 +179,6 @@ struct aec_state {
 	int   better_count;       /* consecutive far-active blocks with Sb < 0.7 Sf */
 	int   div_count;          /* consecutive far-active blocks with Sf > 2 Sd */
 	int   since_reset;        /* blocks since the last background reset */       /* consecutive far-active blocks with Sb > 2 Sf */
-	int   lag_once;           /* a lag has been accepted at least once */
-	int   lag_hold;           /* blocks left in the settling window after the accepted lag changed */
 	float Sxx[AEC_MAX_BINS];
 	float Sxd_re[AEC_MAX_BINS], Sxd_im[AEC_MAX_BINS];
 	float Sdy_re[AEC_MAX_BINS], Sdy_im[AEC_MAX_BINS];
@@ -180,7 +199,6 @@ struct aec_state {
 	int   lag_acc;                                /* accepted lag (blocks), -1 when none */
 	int   lag_cand;                               /* challenger lag */
 	int   lag_win;                                /* consecutive far-active blocks the challenger has won */
-	int   conv_once;                              /* the foreground has cancelled 10 dB at least once */
 	int   gate_off;                               /* the start-up gate has ended (one-shot) */
 	int   echo_seen;                              /* a lag was locked while the filter cancelled 3 dB (one-shot) */
 	int   gate_noecho;                            /* far-signal blocks without evidence of an echo (start-up) */
@@ -217,6 +235,14 @@ struct aec_state {
 	float Sdd[AEC_MAX_BINS], See[AEC_MAX_BINS], Syy[AEC_MAX_BINS];
 	float Sde_re[AEC_MAX_BINS], Sde_im[AEC_MAX_BINS];
 	int   far_hang;
+	int   near_state;
+	int   lag_prev, lag_same;
+	float cxd_avg;
+	float echo_mem;
+	int   diverge;
+	float d_old[AEC_MAX_BLOCK_LEN];
+	int   pk_cur, pk_used;
+	float Spk_dd[AEC_MAX_BINS], Spk_xx[AEC_MAX_BINS], Spk_re[AEC_MAX_BINS], Spk_im[AEC_MAX_BINS];
 
 	/* Gains */
 	float far_gain;
@@ -231,9 +257,9 @@ struct aec_state {
 		float D_re[AEC_MAX_BINS], D_im[AEC_MAX_BINS], E_re[AEC_MAX_BINS], E_im[AEC_MAX_BINS];
 		float H_re[AEC_MAX_BINS], H_im[AEC_MAX_BINS], Pe[AEC_MAX_BINS], Py[AEC_MAX_BINS];
 		float step_bins[AEC_MAX_BINS], Eb_re[AEC_MAX_BINS], Eb_im[AEC_MAX_BINS];
-		float c_dy[AEC_MAX_BINS], R[AEC_MAX_BINS], c_xd[AEC_MAX_BINS];
+		float c_dy[AEC_MAX_BINS], R[AEC_MAX_BINS], c_xd[AEC_MAX_BINS], c_de[AEC_MAX_BINS];
 		float Xa_re[AEC_MAX_BINS], Xa_im[AEC_MAX_BINS], Xb_re[AEC_MAX_BINS], Xb_im[AEC_MAX_BINS];
-		float F_re[AEC_MAX_BINS], F_im[AEC_MAX_BINS];
+		float F_re[AEC_MAX_BINS], F_im[AEC_MAX_BINS], Dw_re[AEC_MAX_BINS], Dw_im[AEC_MAX_BINS], nsum[AEC_MAX_BINS], Es_re[AEC_MAX_BINS], Es_im[AEC_MAX_BINS];
 	} sc;
 #ifdef AEC_DIAG
 	FILE *dg, *dg2;
@@ -553,9 +579,22 @@ static void pbfdaf_process_block(struct aec_state *st,
 	float *const step_bins = st->sc.step_bins;
 	const float reg = 1e4f * (float)N;
 
-	#pragma GCC ivdep
+	/* The normalisation is the energy the filter actually sees: the larger of P times the smoothed far power and
+	 * the energy summed over the partitions. The smoothed power alone falls behind when the far end goes quiet
+	 * after a loud passage, the step then overshoots and the filter diverges (worse with more partitions). */
+	float *const nsum = st->sc.nsum;
+	for (int k = 0; k < K; k++)
+		nsum[k] = 0.0f;
+	for (int p = 0; p < P; p++) {
+		const float *xr = st->X_re[p], *xi = st->X_im[p];
+		for (int k = 0; k < K; k++)
+			nsum[k] += xr[k] * xr[k] + xi[k] * xi[k];
+	}
 	for (int k = 0; k < K; k++) {
-		float s = st->mu / (st->power_X[k] * (float)P + reg);
+		float pw = st->power_X[k] * (float)P;
+		if (nsum[k] > pw)
+			pw = nsum[k];
+		float s = st->mu / (pw + reg);
 		step_bins[k] = (s > 0.4f) ? 0.4f : s;
 	}
 
@@ -571,6 +610,19 @@ static void pbfdaf_process_block(struct aec_state *st,
 	if (far_active) {
 		float *const Eb_re = st->sc.Eb_re, *const Eb_im = st->sc.Eb_im;
 		audio_process_rdft_forward(N, eb_time, Eb_re, Eb_im);
+		memcpy(st->sc.Es_re, Eb_re, K * sizeof(float));
+		memcpy(st->sc.Es_im, Eb_im, K * sizeof(float));
+		/* robust update: an error that is large against the far power (near speech, a noise burst) is scaled down */
+		for (int k = 0; k < K; k++) {
+			float m2 = Eb_re[k] * Eb_re[k] + Eb_im[k] * Eb_im[k];
+			float den = st->power_X[k] * (float)P + 1e-10f;
+			float lim = AEC_ERR_CLIP * den;
+			if (m2 > lim * lim) {
+				float sc2 = lim / sqrtf(m2);
+				Eb_re[k] *= sc2;
+				Eb_im[k] *= sc2;
+			}
+		}
 		for (int p = 0; p < P; p++) {
 			int idx = (st->x_pos + p) % P;
 			split_complex_gradient_update(st->W_re[p], st->W_im[p],
@@ -615,7 +667,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 			st->holdoff--;
 
 		/* a shift that did not help is undone */
-		if (st->since_shift > 0 && ++st->since_shift >= AEC_TRACK_VERIFY) {
+		if (st->since_shift > 0 && ++st->since_shift >= st->verify_len) {
 			st->since_shift = 0;
 			if (!cancelling && st->delay_samples >= st->delay_base + st->last_shift) {
 				st->delay_samples -= st->last_shift;
@@ -672,37 +724,60 @@ static void pbfdaf_process_block(struct aec_state *st,
 				total += e;
 				if (e > best) { best = e; pk = p; }
 			}
+			st->pk_cur = (total > 0.0f && best > 0.3f * total) ? pk : -1;
+			/* an independently estimated echo lag beyond the filter span, stable for a while, while the
+			 * filter itself shows no echo peak: bring that lag into the span */
+			int want = 0, fresh = 0;
+			if (st->lag_ok && st->lag_acc >= 0 && st->lag_acc == st->lag_prev) {
+				if (st->lag_same < 1000)
+					st->lag_same++;
+			} else {
+				st->lag_same = 0;
+			}
+			st->lag_prev = st->lag_acc;
 			if (broadband && st->holdoff == 0 && st->since_shift == 0 && total > 0.0f && best > 0.3f * total && pk >= AEC_TRACK_LATE) {
-				if (++st->track_late >= AEC_TRACK_CONFIRM) {
-					int shift = pk - AEC_TRACK_KEEP;
-					int room = (AEC_MAX_DELAY_SAMP - 1 - st->delay_samples) / L;
-					if (shift > room)
-						shift = room;
-					if (shift > 0) {
-						st->delay_samples += shift * L;
-						st->last_shift = shift * L;
-						st->since_shift = 1;
-						st->low_count = 0;
-						for (int p = 0; p + shift < P; p++) {
-							memcpy(st->W_re[p], st->W_re[p + shift], sizeof(st->W_re[p]));
-							memcpy(st->W_im[p], st->W_im[p + shift], sizeof(st->W_im[p]));
-							memcpy(st->Wf_re[p], st->Wf_re[p + shift], sizeof(st->Wf_re[p]));
-							memcpy(st->Wf_im[p], st->Wf_im[p + shift], sizeof(st->Wf_im[p]));
-						}
-						for (int p = P - shift; p < P; p++) {
-							memset(st->W_re[p], 0, sizeof(st->W_re[p]));
-							memset(st->W_im[p], 0, sizeof(st->W_im[p]));
-							memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
-							memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
-						}
-						memset(st->X_re, 0, sizeof(st->X_re));
-						memset(st->X_im, 0, sizeof(st->X_im));
-						memset(st->x_old, 0, sizeof(st->x_old));
-					}
-					st->track_late = 0;
-				}
+				if (++st->track_late >= AEC_TRACK_CONFIRM)
+					want = pk - AEC_TRACK_KEEP;
 			} else {
 				st->track_late = 0;
+				if (broadband && st->holdoff == 0 && st->since_shift == 0 && st->lag_ok && st->lag_same >= AEC_LAG_CONFIRM &&
+				    !(total > 0.0f && best > 0.3f * total)) {
+					int need = st->lag_acc - st->delay_samples / L;   /* partition the echo would sit in */
+					if (need >= P - AEC_TRACK_KEEP) {
+						want = need - AEC_TRACK_KEEP;
+						fresh = 1;   /* the weights hold no echo yet: the shifted filter needs longer to prove itself */
+					}
+				}
+			}
+			if (want > 0) {
+				int shift = want;
+				int room = (AEC_MAX_DELAY_SAMP - 1 - st->delay_samples) / L;
+				if (shift > room)
+					shift = room;
+				if (shift > 0) {
+					st->delay_samples += shift * L;
+					st->last_shift = shift * L;
+					st->since_shift = 1;
+					st->verify_len = fresh ? 3 * AEC_TRACK_VERIFY : AEC_TRACK_VERIFY;
+					st->low_count = 0;
+					for (int p = 0; p + shift < P; p++) {
+						memcpy(st->W_re[p], st->W_re[p + shift], sizeof(st->W_re[p]));
+						memcpy(st->W_im[p], st->W_im[p + shift], sizeof(st->W_im[p]));
+						memcpy(st->Wf_re[p], st->Wf_re[p + shift], sizeof(st->Wf_re[p]));
+						memcpy(st->Wf_im[p], st->Wf_im[p + shift], sizeof(st->Wf_im[p]));
+					}
+					for (int p = (P - shift > 0 ? P - shift : 0); p < P; p++) {
+						memset(st->W_re[p], 0, sizeof(st->W_re[p]));
+						memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+						memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
+						memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
+					}
+					memset(st->X_re, 0, sizeof(st->X_re));
+					memset(st->X_im, 0, sizeof(st->X_im));
+					memset(st->x_old, 0, sizeof(st->x_old));
+				}
+				st->track_late = 0;
+				st->lag_same = 0;
 			}
 		}
 
@@ -780,21 +855,11 @@ static void pbfdaf_process_block(struct aec_state *st,
 		int xd_on = 0;   /* far-near coherence at the estimated lag joins the echo coherence */
 #ifndef AEC_NO_XD
 		aec_delay_estimate(st, D_re, D_im, far_active);
-		if (st->lag_ok && !st->lag_once) {
-			st->lag_once = 1;
-			st->lag_hold = (int)(0.25f * fs / (float)L);
-		} else if (st->lag_hold > 0) {
-			st->lag_hold--;
-		}
-		const bool lin10 = st->Sd > 100.0f && st->Sd >= 10.0f * st->Sf;
-		if (far_active && lin10)
-			st->conv_once = 1;   /* one-shot: the foreground has cancelled 10 dB */
-		/* Besides the first convergence (below), the start-up gate ends when the far end is active but no
-		 * echo is found: a loopback that carries low-level signal (noise, a muted or distant loudspeaker) would
-		 * otherwise hold the near speaker at -30 dB for the whole call (defect 16). It also ends after a
-		 * fixed far-active time, after which the suppressor alone handles an echo the filter cannot cancel. */
-		/* evidence of an echo: a lag is locked AND the linear filter cancels at least 3 dB */
-		const bool echo_ev = st->lag_ok && st->acc_res < 0.5f * st->acc_near;
+		/* evidence of an echo: a lag is locked AND either the linear filter cancels at least 3 dB or the far end is
+		 * strongly coherent with the microphone at that lag (the filter needs longer to converge than that). The
+		 * start-up phase (no half-duplex gate any more) ends when the far end is active but no echo is found, or
+		 * after a fixed far-active time: a loopback with low-level signal and no echo path must not be treated as an echo (defect 16). */
+		const bool echo_ev = st->lag_ok && (st->acc_res < 0.5f * st->acc_near || st->cxd_avg > AEC_XD_EVID);
 		if (far_sig && echo_ev)
 			st->echo_seen = 1;
 		if (far_sig && !st->gate_off) {
@@ -805,9 +870,9 @@ static void pbfdaf_process_block(struct aec_state *st,
 			    (float)st->gate_far * (float)L >= AEC_GATE_MAX_S * fs)
 				st->gate_off = 1;
 		}
-		/* Only once an echo has been seen: with a loopback that has no echo path, a spurious lag
-		 * (two unrelated signals with similar envelopes) would otherwise shave the near speaker (defect 16). */
-		xd_on = st->lag_ok && st->echo_seen;
+		/* Only once an echo has been seen, or during the start-up phase: with a loopback that has no echo path, a
+		 * spurious lag (two unrelated signals with similar envelopes) would otherwise shave the near speaker (defect 16). */
+		xd_on = st->lag_ok && (st->echo_seen || !st->gate_off);
 		if (xd_on) {
 			float *const blk = st->sc.blk, *const ft = st->sc.ft;
 			memset(ft, 0, AEC_MAX_FFT_LEN * sizeof(float));
@@ -822,14 +887,56 @@ static void pbfdaf_process_block(struct aec_state *st,
 		}
 #endif
 		float *const c_xd = st->sc.c_xd;
+		const float *Xpk_re = NULL, *Xpk_im = NULL;
+		{
+			float *const Dw_re = st->sc.Dw_re, *const Dw_im = st->sc.Dw_im;
+			memcpy(st->sc.ft, st->d_old, L * sizeof(float));
+			memcpy(st->sc.ft + L, near_block, L * sizeof(float));
+			audio_process_rdft_forward(N, st->sc.ft, Dw_re, Dw_im);
+			if (st->pk_cur != st->pk_used) {
+				memset(st->Spk_dd, 0, sizeof(st->Spk_dd)); memset(st->Spk_xx, 0, sizeof(st->Spk_xx));
+				memset(st->Spk_re, 0, sizeof(st->Spk_re)); memset(st->Spk_im, 0, sizeof(st->Spk_im));
+				st->pk_used = st->pk_cur;
+			}
+			if (st->pk_used >= 0) {
+				int idx = (st->x_pos + st->pk_used) % P;
+				Xpk_re = st->X_re[idx]; Xpk_im = st->X_im[idx];
+				const float b = 1.0f - a_s;
+				for (int k = 0; k < K; k++) {
+					float xx = Xpk_re[k] * Xpk_re[k] + Xpk_im[k] * Xpk_im[k];
+					float dd = Dw_re[k] * Dw_re[k] + Dw_im[k] * Dw_im[k];
+					st->Spk_dd[k] = a_s * st->Spk_dd[k] + b * dd;
+					st->Spk_xx[k] = a_s * st->Spk_xx[k] + b * xx;
+					st->Spk_re[k] = a_s * st->Spk_re[k] + b * (Dw_re[k] * Xpk_re[k] + Dw_im[k] * Xpk_im[k]);
+					st->Spk_im[k] = a_s * st->Spk_im[k] + b * (Dw_im[k] * Xpk_re[k] - Dw_re[k] * Xpk_im[k]);
+				}
+			}
+			memcpy(st->d_old, near_block, L * sizeof(float));
+		}
 
+		/* The coherence statistics use the background (always adapting) error when the far end is active: the
+		 * foreground is held back by its promotion rule and the output guard, so its error equals the microphone
+		 * much of the time and says nothing about echo. A background that adds energy (smoothed error power above
+		 * the microphone's, 5 % hysteresis) is bypassed in the output. */
+		const bool use_bg = far_active;
+		if (use_bg) {
+			float sd = 0.0f, se = 0.0f;
+			for (int k = 0; k < K; k++) { sd += st->Sdd[k]; se += st->See[k]; }
+			st->diverge = (st->diverge ? 1.05f : 1.0f) * se > sd;
+		}
+		float cxd_acc = 0.0f;
 		for (int k = 0; k < K; k++) {
 			float dd = D_re[k] * D_re[k] + D_im[k] * D_im[k];
 			float ee = Pe[k];
+			float E2_re = E_re[k], E2_im = E_im[k];
+			if (use_bg) {
+				E2_re = st->sc.Es_re[k]; E2_im = st->sc.Es_im[k];
+				ee = E2_re * E2_re + E2_im * E2_im;
+			}
 			float yy = Py[k];
 			/* D * conj(E), D * conj(Yh) */
-			float de_re = D_re[k] * E_re[k] + D_im[k] * E_im[k];
-			float de_im = D_im[k] * E_re[k] - D_re[k] * E_im[k];
+			float de_re = D_re[k] * E2_re + D_im[k] * E2_im;
+			float de_im = D_im[k] * E2_re - D_re[k] * E2_im;
 			float dy_re = D_re[k] * H_re[k] + D_im[k] * H_im[k];
 			float dy_im = D_im[k] * H_re[k] - D_re[k] * H_im[k];
 			float xx = Xa_re[k] * Xa_re[k] + Xa_im[k] * Xa_im[k];
@@ -863,11 +970,24 @@ static void pbfdaf_process_block(struct aec_state *st,
 				if (c2 > c_xd[k])
 					c_xd[k] = c2;
 			}
+			if (Xpk_re && st->echo_seen) {
+				float c3 = (st->Spk_re[k] * st->Spk_re[k] + st->Spk_im[k] * st->Spk_im[k]) /
+					   (st->Spk_dd[k] * st->Spk_xx[k] + eps);
+				if (c3 > c_xd[k])
+					c_xd[k] = c3;
+			}
+			if (k >= (int)(300.0f * (float)N / fs) && k <= (int)(3500.0f * (float)N / fs) && k < K)
+				cxd_acc += (c_xd[k] - cb) * cb_scale > 0.0f ? (c_xd[k] - cb) * cb_scale : 0.0f;
 			if (c_xd[k] > c_dy[k])
 				c_dy[k] = c_xd[k];
 			c_dy[k] = (c_dy[k] - cb) * cb_scale;
 			if (c_dy[k] < 0.0f)
 				c_dy[k] = 0.0f;
+		}
+		{
+			int ka = (int)(300.0f * (float)N / fs), kb = (int)(3500.0f * (float)N / fs);
+			if (kb > K - 1) kb = K - 1;
+			st->cxd_avg = cxd_acc / (float)(kb - ka + 1);
 		}
 
 		if (st->far_hang > 0) {
@@ -899,36 +1019,44 @@ static void pbfdaf_process_block(struct aec_state *st,
 			c_avg /= (float)(k1 - k0 + 1);
 			float t = (c_avg - 0.5f) / 0.4f;
 			t = t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
-			const float od = 1.0f + (od_max - 1.0f) * t;
-
-			/* start-up suppression: far end active, no lag accepted yet (or accepted within the last
-			 * 0.25 s), or the foreground has not yet cancelled 10 dB: half duplex, in every such
-			 * block, until the filter first converges */
-			const bool unlocked_hard = far_sig && !st->gate_off &&
-				(!st->lag_once || st->lag_hold > 0 || !st->conv_once);
-#ifdef AEC_DIAG
-			if (unlocked_hard) {
-				float cde = 0.0f, cxd = 0.0f;
-				for (int k = k0; k <= k1; k++) {
-					cde += (st->Sde_re[k] * st->Sde_re[k] + st->Sde_im[k] * st->Sde_im[k]) /
-					       (st->Sdd[k] * st->See[k] + eps);
-					cxd += c_xd[k];
-				}
-				st->dg_cde = cde / (float)(k1 - k0 + 1); st->dg_cxd = cxd / (float)(k1 - k0 + 1);
+			float od = 1.0f + (od_max - 1.0f) * t;
+			float *const c_de = st->sc.c_de;
+			float cde_avg = 0.0f;
+			for (int k = 0; k < K; k++) {
+				c_de[k] = (st->Sde_re[k] * st->Sde_re[k] + st->Sde_im[k] * st->Sde_im[k]) /
+					  (st->Sdd[k] * st->See[k] + eps);
+				if (k >= k0 && k <= k1)
+					cde_avg += c_de[k];
 			}
-#endif
+			cde_avg /= (float)(k1 - k0 + 1);
+			/* Near-speech state (hysteresis): the error follows the microphone and the far end does not. The gain is
+			 * then the error-microphone coherence alone and no overdrive is applied. */
+			if (cde_avg > AEC_NS_SET_DE && c_avg < AEC_NS_SET_XD)
+				st->near_state = 1;
+			else if (cde_avg < AEC_NS_CLR_DE || c_avg > AEC_NS_CLR_XD)
+				st->near_state = 0;
+			/* Echo memory: while the far end has not been coherent with the microphone for a few seconds there is
+			 * no echo to suppress, and a difference between error and microphone is filter misadjustment, not echo. */
+			st->echo_mem -= AEC_EM_DEC * (float)L / fs;
+			if (st->echo_mem < 0.0f)
+				st->echo_mem = 0.0f;
+			if (c_avg > AEC_EM_THR && c_avg > st->echo_mem)
+				st->echo_mem = c_avg;
+			const bool no_echo = st->echo_mem <= 0.0f;
+			if (!st->near_state && od < AEC_OD_ECHO)
+				od = AEC_OD_ECHO;
 
 			for (int k = 0; k < K; k++) {
 				float g_lin = 1.0f - oversub * R[k] / (st->See[k] + eps);
 				if (g_lin < 0.0f) g_lin = 0.0f;
-				float c_de = (st->Sde_re[k] * st->Sde_re[k] + st->Sde_im[k] * st->Sde_im[k]) /
-					     (st->Sdd[k] * st->See[k] + eps);
 				float g_coh = 1.0f - c_dy[k];
-				if (c_de < g_coh) g_coh = c_de;
+				if (!no_echo && c_de[k] < g_coh) g_coh = c_de[k];
 				float g = g_lin < g_coh ? g_lin : g_coh;
 				if (!(g > 0.0f)) g = 0.0f;
 				if (g > 1.0f) g = 1.0f;
-				if (od > 1.0f)
+				if (st->near_state)
+					g = c_de[k] > 1.0f ? 1.0f : c_de[k];
+				else if (od > 1.0f)
 					g = powf(g, od);
 
 				if (k >= st->restrain_bin_start && k <= st->restrain_bin_end && st->restrain_factor > 0.0f)
@@ -936,11 +1064,13 @@ static void pbfdaf_process_block(struct aec_state *st,
 
 				if (g < min_floor) g = min_floor;
 				if (g > 1.0f) g = 1.0f;
-				if (unlocked_hard && g > 0.03f) g = 0.03f;
 #ifdef AEC_DIAG
 				if (k >= k0 && k <= k1) dg_gs += g;
 #endif
-
+				if (use_bg && st->diverge) {
+					E_re[k] = D_re[k];
+					E_im[k] = D_im[k];
+				}
 				E_re[k] *= g;
 				E_im[k] *= g;
 			}
@@ -952,7 +1082,6 @@ static void pbfdaf_process_block(struct aec_state *st,
 				out_block[i] = e_time[L + i] * ifft_scale;
 #ifdef AEC_DIAG
 			st->dg_gmean = dg_gs / (float)(k1 - k0 + 1);
-			st->dg_hard = unlocked_hard;
 #endif
 		} else {
 			memcpy(out_block, e_linear, L * sizeof(float));

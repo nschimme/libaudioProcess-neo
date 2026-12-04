@@ -400,6 +400,26 @@ with real loopback recordings not used here, before any audio of it is processed
 | H-A4 | H8: H-A1 at 16 kHz and H-A2 at 16 and 8 kHz, as in §3e |
 | H-A5 | H9 resampled to 16 kHz: H-A1 and H-A2. At 48 and 32 kHz, absolute figures are report-only, as in the §3e amendment (oracle defect, §4.6 item 15) |
 
+**Amendment 1 to §3i (2026-12-03, after the oracle self-check and row 0 under the changed harness, before any variant is scored).**
+1. *Level clauses of A5 and A11.* With the loopback floor present, the oracle fails its own absolute level bounds. On segment D of the four
+   coupling cells it reads -1.14 to -1.65 dB (the other cells read -0.14 to -0.42). On one no-echo stream (music, 16 kHz, instance 0) it reads
+   -0.65 dB from 1.0 s on. A rule the oracle cannot meet does not measure "no worse than what ships". The level clauses of A5 and A11 therefore
+   become: per cell (A5) or per stream (A11), the candidate's level change is at most +0.5 dB and at least min(-0.5 dB, the oracle's own
+   value - 0.2 dB). The silent-far-end clause of A5 (0.1 dB) and the Zimtohrli clauses are unchanged. Row 0 passes A5 and fails A11 under
+   either reading, so the change was not chosen for row 0.
+2. *A12 ceiling.* The low-level echo sits about 51 dB below full scale, so the 1 LSB^2 output floor caps steady ERLE at about 39 dB; the oracle,
+   row 0 and V8 all read the cap (38.6-38.7 dB). A12 stays as written: it catches a build that leaves quiet echo in place, which is its purpose.
+3. *Choices the harness makes where §3i is silent* (recorded so they cannot move): pink noise is 1/f shaped in the FFT domain over
+   100 Hz-0.45 fs and scaled to RMS dBFS; the loopback floor is added after the far speech is scaled, passes the soft clip and the echo path,
+   and the soft-clip constant still comes from the speech RMS; the divergence stimuli and the silent-far-end stream get no floor; no-echo streams
+   use near speech at -31 dBFS active level (the grid's near level at echo 0 dB), speaker pairing alternating by instance, the "speech" far
+   at -45 dBFS active level, "music" at -40 dBFS active level; A11 levels are absolute, its Zimtohrli is the mean delta per rate (bootstrap
+   interval printed); low-level echo streams use echo 0 dB (near speech at -51 dBFS) and are judged by A12 only; AECMOS markers are st for A,
+   dt for B, nst for D (after the 0.5 s skip) and for the no-echo streams.
+4. *Harness:* `scripts/aec_harness.py` SHA-256 `c7fa845946b3405b1c71ca6f5f02937220682c6b287c58e29d596f7959b6a0b2` (`aec_driver.c` unchanged),
+   flag `--round2`. Without the flag its output is identical to the frozen §3h harness (checked on three cells, 4 instances, all extra streams,
+   oracle and V8). With it, the oracle against itself gives zero deltas.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)
@@ -566,6 +586,28 @@ Next: H3 and H4 under H-A1-H-A3 (§3e), once each.
 - Report-only: H3 8 kHz AECMOS deltas -0.37 / -0.26 / -0.66 / -1.01 (same order). H4 16 kHz vs the oracle: far-end echo +0.275 [+0.183, +0.369], ERLE 30.0 against 8.9 dB; double talk echo -0.336, other -0.718; near-end other -0.426. H4 8 kHz: far-end echo +0.031, double talk -0.341 / -0.619, near-end other -0.329. H4 48 / 32 kHz (V8 only, fullband AECMOS): far-end echo 3.78 / 3.46, double talk echo 3.02 / 3.03 and other 2.77 / 2.85, near-end other 3.66 / 3.57; ERLE 30.1 dB at both rates.
 - **Cause of the near-end loss, found after scoring (diagnosis on the now-spent H3; no constant changed): a V8 defect, architecture doc §4.6 item 16.** The loopback of the near-end single-talk clips is not silent (median about 32 dB above 1 LSB, so every 4 ms block counts as far-active), there is no echo, so V8's half-duplex start-up gate never releases and caps the near speaker at -30 dB. Six clips: oracle output within 0.3 dB of the microphone, V8 0 to -31 dB, V8 with a zeroed loopback 0.0 dB. The harness could not show this: its near-only segments and the silent-far stream have a digitally silent far end. **The harness gap** (no low-level loopback without echo) **must be closed in the next AEC rule**, together with background noise at real levels.
 - Decision follows the rule: the failure is reported; a fix needs fresh held-out data (the other AEC Challenge blind sets, ICASSP 2021 and ICASSP 2023, are unused by this project). V8 is not a release candidate.
+
+### AEC round 2 (§3i), row 0 (not counted)
+Harness `--round2` (§3i amendment 1), full grid, oracle `475278e`. Row 0 = `fde2665` (defect 16 fixed); V8 `19f87dd` for reference.
+
+| Criterion | Row 0 `fde2665` | V8 `19f87dd` |
+|---|---|---|
+| A1 | FAIL, one cell: 16k-d60-e6-c6 65.9 vs 70.5 dB | pass |
+| A2 | FAIL: 8k-d100-e0/e6, 0.75 s vs 0.25 s | pass |
+| A3 | FAIL at e6: lower bounds -0.34 (16 kHz), -0.35 (8 kHz); e0 passes | FAIL: e6 -0.35 / -0.42, 8 kHz e0 -0.075 |
+| A4 | FAIL in 10 cells (worst 8k-d180-e0 22.2 vs 48.3 dB) | FAIL in the same 10 cells |
+| A5 | pass (level -0.00 to -0.03 dB) | FAIL: every 8 kHz cell, 16k-d20 (-0.87 to -1.7 dB) |
+| A6 | FAIL in 12 cells (reconvergence, E ERLE) | pass |
+| A7, A8 | pass | pass |
+| A11 | FAIL: levels to -1.47 dB (music), -0.73 dB (speech); Zimtohrli mean delta -0.38 (16 kHz), -0.30 (8 kHz) | FAIL: -30.6 dB on pink, -11 to -14 dB on speech |
+| A12 | pass (at the 39 dB cap) | pass (at the cap) |
+| A13 | FAIL. H3 16 kHz H-A1 lower bounds: st echo -0.38, dt echo -0.71, dt other -0.25, nst other -0.57. H-A2 median ERLE 7.0 vs 13.3 dB (16 kHz), 9.5 vs 15.4 dB (8 kHz). H4 at 16 kHz: dt echo -0.58, dt other -0.34; ERLE 5.2 vs 8.9 dB | (see §6 H3/H4 result; its H-A2 pass came from defect 16) |
+| A14 | pass: median -0.03 dB, 1 of 200 clips below -3 dB | FAIL: median -25.3 dB |
+| A9, A10 | pass: host, ASan+UBSan, qemu XBurstR2 15/15, ABI; heap 203 800 B vs 328 608, stack 5 216 vs 17 696 B, cycles 0.76 x the oracle | (§6) |
+
+Report-only AECMOS at 16 kHz (oracle / row 0 / V8): segment B echo 4.24 / 3.80 / 3.80, other 1.62 / 1.83 / 1.79; no-echo speech other 3.12 / 1.99 / 1.53, music 3.12 / 2.67 / 1.87, pink 3.04 / 3.03 / 3.01.
+Reading: releasing the gate costs V8's start-up and reconvergence protection (A2, A6) and exposes the weak echo removal on real recordings (A13).
+The no-echo streams with an unrelated speech or music loopback still lose near-speech quality (A11).
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

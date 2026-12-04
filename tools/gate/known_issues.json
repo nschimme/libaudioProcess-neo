@@ -1,30 +1,142 @@
 {
-  "_comment": "Accepted/known items. A criterion that FAILs on exactly such an item shows as WARN as long as the measured value is no worse than the recorded value (+ tolerance); a worse value, or a failure of any other clause, is a FAIL. Remove an entry when the item is fixed.",
+  "_comment": "Accepted/known items. A criterion that FAILs on exactly such an item shows as WARN as long as the measured value is no worse than the recorded value (+ tolerance); a worse value, or a failure of any other clause, is a FAIL. An item with a \"baseline\" key (commit, 7+ hex digits prefix) applies only while that commit is the baseline (info.json baseline_sha) and lapses otherwise. Items with \"rows\" map a summary row id to its recorded value; \"measure\" names the row value compared (abs = candidate's value, ratio = candidate / baseline, val = the row's own figure, zD for A5 cells), \"worse\" the direction that fails. Remove an entry when the item is fixed.",
   "items": [
     {
       "id": "sweep-item-20",
       "criterion": "A9 sweep",
       "doc": "docs/modern_replacement_architecture.md section 4.6 item 20 (open, minor): slower recovery after a full-scale square-wave far end at 8 kHz",
       "metric": "shortfall_db",
-      "recorded": {"asan": 5.96, "mips": 5.96},
+      "recorded": {
+        "asan": 5.96,
+        "mips": 5.96
+      },
       "tolerance": 0.02,
       "meaning": "dB by which the ERLE of a stream played through an instance that saw 4 s of full-scale square far end plus 3 s of silence stays below a fresh instance (8 kHz case 0); the sweep rule is shortfall < 3 dB"
     },
     {
-      "id": "a13-h4-dt-other-guard",
-      "criterion": "A13 H-A1 H4 16000 Hz dt other (guard) lb",
+      "id": "a13-h4-dt-other-guard-oracle",
       "doc": "docs/quality_gate_proposal.md section 6, maintainer's decision after variant 4 (9aeb554): variant 4 (ac085b4) goes to H8/H9 with the H4 near-speech guard as the named deviation",
-      "metric": "lower_bound",
-      "recorded": -0.2388,
-      "tolerance": 0.001
+      "tolerance": 0.001,
+      "baseline": "475278e2b88c706f3d07c40c2a60d5f9aee93da4",
+      "rows": {
+        "A13 H-A1 H4 16000 Hz dt other (guard) lb": -0.2388
+      },
+      "measure": "val",
+      "worse": "lower"
     },
     {
       "id": "aec-latency-vs-oracle",
       "criterion": "A9 latency",
       "doc": "docs/quality_gate_proposal.md section 3h A9: the latency bound is the round's baseline HEAD (160 samples at 16 kHz, 80 at 8 kHz); the oracle's 112 is lower. Applies only while the baseline is the oracle (or any build with lower latency)",
       "metric": "samples",
-      "recorded": {"16000": 160, "8000": 80},
-      "tolerance": 0
+      "recorded": {
+        "16000": 160,
+        "8000": 80
+      },
+      "tolerance": 0,
+      "baseline": "475278e2b88c706f3d07c40c2a60d5f9aee93da4"
+    },
+    {
+      "id": "main-h3h4-dt-other-guard",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. H3/H4 double-talk near-speech guard (lower bound of the dt-other AECMOS delta, bound -0.15)",
+      "measure": "val",
+      "worse": "lower",
+      "tolerance": 0.003,
+      "rows": {
+        "H-A1 H3 16000 Hz dt other (guard) lb": -0.2884,
+        "A13 H-A1 H4 16000 Hz dt other (guard) lb": -0.5038
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-text",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. .text 33084 -> 45647 B (ratio recorded)",
+      "measure": "ratio",
+      "worse": "higher",
+      "tolerance": 0.005,
+      "rows": {
+        "F4": 1.37973
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-aec-heap",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AEC heap 102544 -> 245772 B (bytes, ABI-determined)",
+      "measure": "abs",
+      "worse": "higher",
+      "tolerance": 0,
+      "rows": {
+        "F2a-AEC": 245772,
+        "F2b-AEC": 245772
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-agc-heap",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC heap 44 -> 84 B (bytes, ABI-determined)",
+      "measure": "abs",
+      "worse": "higher",
+      "tolerance": 0,
+      "rows": {
+        "F2a-AGC": 84,
+        "F2b-AGC": 84
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-agc-stack",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC stack 168 -> 176 B (ratio recorded; one 8-byte step is 0.048)",
+      "measure": "ratio",
+      "worse": "higher",
+      "tolerance": 0.02,
+      "rows": {
+        "F3-AGC": 1.04762
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-aec-cycles",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AEC cycles 1.215 x at 16 kHz, 1.050 x at 8 kHz (est. cycles per frame, cand/base)",
+      "measure": "ratio",
+      "worse": "higher",
+      "tolerance": 0.002,
+      "rows": {
+        "P1-aec_16000": 1.21548,
+        "P1-aec_8000": 1.04973
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "main-agc-cycles",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC cycles 1.081 x at 16 kHz, 1.278 x at 8 kHz (est. cycles per frame, cand/base)",
+      "measure": "ratio",
+      "worse": "higher",
+      "tolerance": 0.002,
+      "rows": {
+        "P1-agc_16000": 1.08104,
+        "P1-agc_8000": 1.27802
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+    },
+    {
+      "id": "a5-zimtohrli-cells",
+      "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. harness A5 Zimtohrli D (bound -0.05) in cells 16k-d60-e6-c0 / c6; only that clause of those cells is waived",
+      "measure": "zD",
+      "worse": "lower",
+      "tolerance": 0.004,
+      "rows": {
+        "16k-d60-e6-c0": -0.073,
+        "16k-d60-e6-c6": -0.087
+      },
+      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
     }
   ]
 }

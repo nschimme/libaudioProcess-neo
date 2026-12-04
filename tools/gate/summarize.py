@@ -13,8 +13,12 @@ STEPS = {}
 KNOWN = {}
 
 
-def add(cid, crit, base, cand, bound, margin, status, note=""):
-    ROWS.append(dict(id=cid, criterion=crit, baseline=base, candidate=cand, bound=bound, margin=margin, status=status, note=note))
+BASE_SHA = ""   # full sha of the baseline when it is a git ref ("" for a library path: baseline-keyed items then do not apply)
+
+
+def add(cid, crit, base, cand, bound, margin, status, note="", vals=None):
+    """vals: measured numbers a known item may compare with ({"abs": candidate value, "ratio": candidate / baseline, ...})."""
+    ROWS.append(dict(id=cid, criterion=crit, baseline=base, candidate=cand, bound=bound, margin=margin, status=status, note=note, vals=vals or {}))
 
 
 def num(x, d=0):
@@ -54,30 +58,58 @@ def missing(cid, crit, what, step):
     add(cid, crit, "-", "-", "-", "-", "FAIL", f"{what} missing" + (f" (step {step} exit {rc})" if rc is not None else f" (step {step} did not run)"))
 
 
+def applies(item):
+    """An item with a "baseline" key applies only while that commit (prefix of at least 7 hex digits) is the baseline."""
+    b = item.get("baseline")
+    return b is None or (len(b) >= 7 and bool(BASE_SHA) and BASE_SHA.startswith(b))
+
+
 def known(kid):
-    return KNOWN.get(kid)
+    it = KNOWN.get(kid)
+    return it if it and applies(it) else None
+
+
+def apply_known():
+    """Rows that FAIL on a value covered by an applicable known item: WARN while the measure is no worse than recorded (+ tolerance), else FAIL.
+    Item: {"baseline": sha prefix, "rows": {row id: recorded}, "measure": key of the row's vals, "worse": "higher"|"lower", "tolerance": t}."""
+    for r in ROWS:
+        if r["status"] != "FAIL":
+            continue
+        for it in KNOWN.values():
+            if "rows" not in it or r["id"] not in it["rows"] or not applies(it):
+                continue
+            rec, tol, v = it["rows"][r["id"]], it["tolerance"], r["vals"].get(it["measure"])
+            if v is None:
+                continue
+            worse = v > rec + tol if it["worse"] == "higher" else v < rec - tol
+            what = f"{it['measure']} {v:.4g} vs recorded {rec} (tolerance {tol}, worse is {it['worse']})"
+            r["status"] = "FAIL" if worse else "WARN"
+            r["note"] = ((r["note"] + "; ") if r["note"] else "") + (f"WORSE than the known item ({what}): " if worse else f"known ({what}): ") + it["doc"]
+            break
 
 
 # ------------------------------------------------------------------ fast stage
 def le_row(cid, crit, b, c, note=""):
-    add(cid, crit, num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note)
+    add(cid, crit, num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note, {"abs": c, "ratio": c / b if b else None})
 
 
 
 def reeval_a5(txt):
     """A5 under 3i amendment 1: per cell the level change is <= +0.5 dB and >= min(-0.5, baseline's own - 0.2); Zimtohrli D mean >= -0.05; silent far end within 0.1 dB."""
-    fails = []
+    fails = []   # (cell, kind, value, text); kind "zD" is the only clause a known item can waive
     for m in re.finditer(r"^(\d+k-d\d+-e\d+(?:-c\d+)?)\s+(.*)$", txt.split("REPORT-ONLY measures")[0], re.M):
         tok = m[2].split()
         if len(tok) < 10:
             continue
         o, c = (float(x) for x in tok[6].split("/"))
         zd = float(tok[9])
-        if not (c <= 0.5 and c >= min(-0.5, o - 0.2)) or zd < -0.05:
-            fails.append(f"{m[1]} level {c:+.2f} (baseline {o:+.2f}) zD {zd:+.3f}")
+        if not (c <= 0.5 and c >= min(-0.5, o - 0.2)):
+            fails.append((m[1], "level", c, f"{m[1]} level {c:+.2f} (baseline {o:+.2f})"))
+        if zd < -0.05:
+            fails.append((m[1], "zD", zd, f"{m[1]} Zimtohrli D {zd:+.3f}"))
     for m in re.finditer(r"silent far end (\S+): level change oracle ([+-][\d.]+) dB, candidate ([+-][\d.]+) dB", txt):
         if abs(float(m[3])) > 0.1:
-            fails.append(f"{m[1]} silent-far {m[3]}")
+            fails.append((m[1], "silent", float(m[3]), f"{m[1]} silent-far {m[3]}"))
     return fails
 
 
@@ -152,7 +184,7 @@ def fast(out):
                 worst = min(keys, key=lambda k: B["instances"][k][key] - C["instances"][k][key])
                 b, c = B["instances"][worst][key], C["instances"][worst][key]
                 note = f"tightest instance '{worst}'" + (f"; oracle {num(O['instances'][worst][key])}" if O and worst in O["instances"] else "")
-                add(f"{fid}-{m}", f"{fid} {label}, {m} (B)", num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note)
+                add(f"{fid}-{m}", f"{fid} {label}, {m} (B)", num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note, {"abs": c, "ratio": c / b if b else None})
         leaks = [k for k, v in C["instances"].items() if v["leak"] != 0]
         add("F2c", "F2 leak after free (B)", "0", str(sum(v["leak"] for v in C["instances"].values())), "0", "-", "FAIL" if leaks else "PASS", ", ".join(leaks))
         sr = C.get("static_report")
@@ -168,7 +200,7 @@ def fast(out):
             m, r = k.split("_")
             b, c = B[k]["est"], C[k]["est"]
             note = f"cand/base {c / b:.3f}" + (f"; oracle {num(O[k]['est'])}" if O else "")
-            add(f"P1-{k}", f"P1 est. cycles/frame {m.upper()} {int(r) // 1000} kHz", num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note)
+            add(f"P1-{k}", f"P1 est. cycles/frame {m.upper()} {int(r) // 1000} kHz", num(b), num(c), "<= baseline", num(b - c), "PASS" if c <= b else "FAIL", note, {"abs": c, "ratio": c / b})
         add("P3", "P3 howvec logs identical across two runs", "-", "yes" if cy["deterministic"] else "NO", "identical", "-", "PASS" if cy["deterministic"] else "FAIL",
             ", ".join(cy.get("nondeterministic", [])[:4]))
     # --- AEC harness A1-A8, A11, A12 and A9 latency
@@ -223,9 +255,22 @@ def fast(out):
             margin_v = min(ds) + 3 if ds else None
             extra = "min delta vs -3 dB"
         if st == "FAIL" and aid in ("A5", "A11"):
-            rf = (reeval_a5 if aid == "A5" else reeval_a11)(txt)
-            note = ("harness (absolute level bounds) failed; re-evaluated under 3i amendment 1: " + ("still fails: " + "; ".join(rf[:4]) if rf else "passes") + ". harness: " + note)[:400]
-            st = "FAIL" if rf else "PASS"
+            waived = []
+            if aid == "A5":
+                rf = reeval_a5(txt)
+                it = known("a5-zimtohrli-cells")
+                keep = []
+                for cell, kind, val, text in rf:
+                    if it and kind == "zD" and cell in it["rows"] and val >= it["rows"][cell] - it["tolerance"]:
+                        waived.append(f"{text} (known, recorded {it['rows'][cell]})")
+                    else:
+                        keep.append(text + (f" (WORSE than recorded {it['rows'][cell]})" if it and kind == "zD" and cell in it["rows"] else ""))
+                rf = keep
+            else:
+                rf = reeval_a11(txt)
+            note = ("harness (absolute level bounds) failed; re-evaluated under 3i amendment 1: " + ("still fails: " + "; ".join(rf[:4]) if rf else "passes") +
+                    ("; known, not worse than recorded: " + "; ".join(waived) + " [" + it["doc"] + "]" if waived else "") + ". harness: " + note)[:700]
+            st = "FAIL" if rf else ("WARN" if waived else "PASS")
         add(f"{aid}", m[1] + (f" [margin: {extra}]" if extra else ""), "-", "-", bnd.get(aid, "per cell, see harness"), "-" if margin_v is None else f"{margin_v:+.2f}", st, note)
     for aid in ("A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A11", "A12"):
         if not any(r["id"] == aid for r in ROWS):
@@ -259,10 +304,7 @@ def aec_real(out):
                     ok = val >= bound
                     status, note = ("PASS", "") if ok else ("FAIL", "")
                     kid = f"{'A13 ' if a13 else ''}H-A1 {st_} {rate} Hz {name}"
-                    it = known("a13-h4-dt-other-guard")
-                    if not ok and it and kid == it["criterion"]:
-                        status, note = ("WARN", "known: " + it["doc"]) if val >= it["recorded"] - it["tolerance"] else ("FAIL", f"worse than the recorded {it['recorded']}; known: " + it["doc"])
-                    add(kid, f"{tag}: {name} (AECMOS DMOS delta, candidate - baseline)", "0 (reference)", signed(val), f">= {bound}", signed(val - bound), status, note)
+                    add(kid, f"{tag}: {name} (AECMOS DMOS delta, candidate - baseline)", "0 (reference)", signed(val), f">= {bound}", signed(val - bound), status, note, {"val": val})
                     clause_fail |= not ok
                 if (verdict == "FAIL") != clause_fail:
                     add(f"{tag} consistency", f"{tag}: scorer verdict vs clause check", verdict, "clauses fail" if clause_fail else "clauses pass", "agree", "-", "FAIL", "scorer text and summarize.py disagree")
@@ -359,7 +401,10 @@ def main():
         n, rc, s = line.split("\t")
         STEPS[n] = (int(rc), int(s))
     info = load(out + "/info.json") or {}
+    global BASE_SHA
+    BASE_SHA = info.get("baseline_sha") or ""
     {"fast": fast, "aec-real": aec_real, "ns-real": ns_real}[a.stage](out)
+    apply_known()
     # steps that failed without the output they produce being judged elsewhere
     for n, (rc, s) in STEPS.items():
         if rc != 0 and n.startswith(("build_",)):

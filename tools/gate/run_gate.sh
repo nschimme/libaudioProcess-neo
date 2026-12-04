@@ -47,7 +47,7 @@ step() { # name cmd... : run, log to logs/name.log, record rc and seconds; never
 }
 
 # ---- resolve the three roles: name (short sha or file name), kind (ref|mips|host), path
-declare -A KIND NAME LIBPATH SHA
+declare -A KIND NAME LIBPATH SHA FULL
 resolve() { # role value
   local r=$1 v=$2
   if [ -f "$v" ]; then
@@ -56,6 +56,7 @@ resolve() { # role value
     LIBPATH[$r]=$(realpath "$v"); NAME[$r]=$(basename "$v" .so)
   else
     SHA[$r]=$(git -C "$REPO" rev-parse --short=7 --verify "$v^{commit}" 2>/dev/null) || die "cannot resolve $r '$v' in $REPO"
+    FULL[$r]=$(git -C "$REPO" rev-parse --verify "$v^{commit}")
     KIND[$r]=ref; NAME[$r]=${SHA[$r]}
   fi
 }
@@ -93,7 +94,7 @@ elapsed() { echo "$((SECONDS - T0)) s"; }
 T0=$SECONDS
 free -g | head -2 >&2
 cat > "$OUT/info.json" <<J
-{"stage":"$STAGE","baseline":"${NAME[baseline]}","candidate":"${NAME[candidate]}","oracle":"${NAME[oracle]:-}","jobs":$JOBS,
+{"stage":"$STAGE","baseline":"${NAME[baseline]}","candidate":"${NAME[candidate]}","baseline_sha":"${FULL[baseline]:-}","candidate_sha":"${FULL[candidate]:-}","oracle":"${NAME[oracle]:-}","jobs":$JOBS,
  "baseline_kind":"${KIND[baseline]}","candidate_kind":"${KIND[candidate]}","roles":"$ROLES","head":"$(git -C "$REPO" rev-parse --short=7 HEAD)"}
 J
 

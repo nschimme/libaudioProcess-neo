@@ -1,0 +1,49 @@
+name: gate-setup
+description: Toolchain (gcc-14 host and MIPS cross), Python venv from tools/gate/requirements.txt, and the baseline ref of the release gate (docs/quality_gate_proposal.md 3j)
+outputs:
+  baseline:
+    description: Baseline ref (resolvable in this checkout)
+    value: ${{ steps.base.outputs.baseline }}
+runs:
+  using: composite
+  steps:
+    - name: Baseline ref
+      id: base
+      shell: bash
+      env:
+        EVENT: ${{ github.event_name }}
+        BASE_REF: ${{ github.base_ref }}
+        REF: ${{ github.ref }}
+        BEFORE: ${{ github.event.before }}
+      run: |
+        # PR: its base branch.  Push to main: the previous commit.  Any other push or manual run: origin/main.
+        if [ "$EVENT" = pull_request ]; then B="origin/$BASE_REF"
+        elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
+          B=$BEFORE
+          if ! [[ "$B" =~ ^[0-9a-f]{40}$ ]] || [[ "$B" =~ ^0+$ ]] || ! git cat-file -e "$B^{commit}" 2>/dev/null; then B=HEAD~1; fi
+        else B=origin/main; fi
+        SHA=$(git rev-parse --verify "$B^{commit}")
+        echo "baseline=$SHA" >> "$GITHUB_OUTPUT"
+        echo "baseline ref $B = $SHA; candidate HEAD = $(git rev-parse HEAD)"
+    - name: Toolchain (gcc-14 host and mipsel cross, same as the recorded numbers)
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq gcc-14 gcc-14-mipsel-linux-gnu binutils-mipsel-linux-gnu libc6-dev-mipsel-cross libc6-mipsel-cross \
+                                    libglib2.0-0t64 libpixman-1-0
+        for t in gcc gcc-ar gcc-nm gcc-ranlib; do sudo ln -sf "$(command -v x86_64-linux-gnu-$t-14)" /usr/local/bin/$t; done
+        for t in gcc gcc-ar gcc-nm gcc-ranlib; do sudo ln -sf "$(command -v mipsel-linux-gnu-$t-14)" /usr/local/bin/mipsel-linux-gnu-$t; done
+        hash -r
+        { echo '```'; gcc --version | head -1; mipsel-linux-gnu-gcc --version | head -1; mipsel-linux-gnu-ar --version | head -1; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+        cache: pip
+        cache-dependency-path: tools/gate/requirements.txt
+    - name: Python environment (tools/gate/requirements.txt)
+      shell: bash
+      run: |
+        python3 -m venv "$HOME/gate-venv"
+        "$HOME/gate-venv/bin/pip" install --upgrade pip
+        "$HOME/gate-venv/bin/pip" install -r tools/gate/requirements.txt
+        "$HOME/gate-venv/bin/python" --version

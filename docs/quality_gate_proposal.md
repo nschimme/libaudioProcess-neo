@@ -739,6 +739,33 @@ Lower bounds (gate: st echo, dt combined, nst other ≥ -0.05; dt other ≥ -0.1
 | variant 1 `add2ff9` | H3 16 kHz | +0.032 | -0.136 | -0.115 | -0.079 [-0.112] | -0.028 | FAIL (combined) |
 | variant 1 `add2ff9` | H4 16 kHz | +0.408 | +0.046 | -0.270 | -0.042 [-0.077] | +0.105 | FAIL (combined, guard) |
 
+### AEC round 2, variant 2 (counted 2 of 12): `dd8813d`, scored once
+Development steps since variant 1 (subsets only, ledger in the round's work directory): step 4 `3dc091e` (cycles, §4.6 item 19), step 5 `1f9ccdc`
+(fast echo-share term, coherence smoothing), step 7 `4c5f44e` (per-bin overdrive at 16 kHz), `dd8813d` (§4.6 item 21, output-neutral); steps 6, 8, 9
+changed nothing. Harness `--round2` (SHA-256 `c7fa8459...`), full grid, 8 instances; scorer `0c178d3e...` (§3i amendments 1-3, capped M2); oracle `475278e`.
+
+| Criterion | Variant 2 `dd8813d` |
+|---|---|
+| A1 | pass; coupling cells 64.5 / 70.5 dB, equal to the oracle |
+| A2 | pass; worst 8k-d180 0.25 s (oracle 0.38 s) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.38, 16k e6 +0.04, 8k e0 +0.16, 8k e6 +0.04; near-speech gain -0.05 to -0.64 dB (oracle -2.7 to -5.8) |
+| A4 | FAIL in one cell: 16k-d60-e6-c6, 60.96 against 65.43 dB (-4.47); next worst 16k-d60-e6-c0 -2.56 passes (variant 1: 8 cells) |
+| A5 | pass (level -0.00 to -0.02 dB; silent far end -0.0000 dB) |
+| A6 | pass (reconvergence ≤ 0.50 s) |
+| A7, A8 | pass |
+| A11 | pass: level -0.00 to -0.05 dB; Zimtohrli mean delta +0.12 (16 kHz), +0.06 (8 kHz) |
+| A12 | pass (at the cap) |
+| A13 | FAIL on one clause. H3 16 kHz H-A1 pass: st echo lb +0.061, dt combined -0.009 [lb -0.039], dt other lb +0.014, nst other lb -0.022 (dt echo alone lb -0.085, reported). H4 16 kHz: st echo +0.482, dt combined +0.046 [lb +0.010], nst other +0.102, **dt other lb -0.282 against the -0.15 guard (mean -0.198)**. H-A2 pass at H3 16, H3 8 and H4 16 kHz (capped M2 medians 36.0 against 36.0; mean per-file delta -4.6, -5.1, -1.9 dB). Whole-portion ERLE (report-only) 8.9 / 9.8 / 7.6 against 13.3 / 15.4 / 8.9 dB |
+| A14 | pass: median -0.00 dB, 0 of 200 clips below -1 dB (worst -0.2; oracle -0.7) |
+| A9 | pass: unit tests 15/15 on the host, under ASan+UBSan and under qemu XBurstR2; ABI 19 symbols; latency 160 / 80. The defect sweep (run for the first time on a counted variant) shows only the inherited §4.6 item 20 (8 kHz recovery after a full-scale square far end, 22.8 against 28.7 dB) |
+| A10 | pass: cycles 0.779 x the oracle at 16 kHz, 0.772 x at 8 kHz; heap 208 512 B against 328 608 B, stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 2): segment A echo 4.34 / 4.55; segment B echo 4.24 / 4.41, other 1.62 / 1.79; segment D other 2.61 / 2.59;
+no-echo other pink 3.04 / 3.02, speech 3.12 / 3.17, music 3.12 / 3.09.
+Reading: passes everything except one harness double-talk ERLE cell (A4) and the H4 near-speech guard. On those H4 double-talk clips the oracle's
+linear filter does not cancel, so its output keeps both echo and near speech; ours removes the echo and loses near speech. Steps 8 and 9 found no
+signal feature that separates that near speech from residual echo, and every gain floor that keeps it fails A4 or the H3 echo gates.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

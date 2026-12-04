@@ -100,6 +100,9 @@
 #ifndef AEC_LAG_CONFIRM
 #define AEC_LAG_CONFIRM     40    /* delay checks with the same accepted lag before a lag beyond the filter span moves the delay */
 #endif
+#ifndef AEC_WIPE_K
+#define AEC_WIPE_K 3.0f
+#endif
 #ifndef AEC_MU0
 #define AEC_MU0             0.4f
 #endif
@@ -175,6 +178,7 @@ struct aec_state {
 	/* Foreground filter (never adapts; produces the output) */
 	float Wf_re[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
 	float Wf_im[AEC_NUM_PARTITIONS][AEC_MAX_BINS];
+	float Syb;                /* smoothed energy of the background echo estimate */
 	float Sf, Sb, Sd;         /* smoothed block energies: foreground, background, near */
 	int   better_count;       /* consecutive far-active blocks with Sb < 0.7 Sf */
 	int   div_count;          /* consecutive far-active blocks with Sf > 2 Sd */
@@ -407,6 +411,55 @@ static void aec_delay_estimate(struct aec_state *st, const float *D_re, const fl
 #endif
 }
 
+/* Moves the filter taps when the reference delay changes by `parts` partitions (positive: delay increased, the
+ * echo then sits that many partitions earlier). The far-end spectra history belongs to the old alignment and is cleared. */
+static void aec_move_taps(struct aec_state *st, int parts)
+{
+	const int P = st->num_partitions;
+	if (parts > 0) {
+		for (int p = 0; p + parts < P; p++) {
+			memcpy(st->W_re[p], st->W_re[p + parts], sizeof(st->W_re[p]));
+			memcpy(st->W_im[p], st->W_im[p + parts], sizeof(st->W_im[p]));
+			memcpy(st->Wf_re[p], st->Wf_re[p + parts], sizeof(st->Wf_re[p]));
+			memcpy(st->Wf_im[p], st->Wf_im[p + parts], sizeof(st->Wf_im[p]));
+		}
+		for (int p = (P - parts > 0 ? P - parts : 0); p < P; p++) {
+			memset(st->W_re[p], 0, sizeof(st->W_re[p]));
+			memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+			memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
+			memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
+		}
+	} else if (parts < 0) {
+		const int q = -parts;
+		for (int p = P - 1; p >= q; p--) {
+			memcpy(st->W_re[p], st->W_re[p - q], sizeof(st->W_re[p]));
+			memcpy(st->W_im[p], st->W_im[p - q], sizeof(st->W_im[p]));
+			memcpy(st->Wf_re[p], st->Wf_re[p - q], sizeof(st->Wf_re[p]));
+			memcpy(st->Wf_im[p], st->Wf_im[p - q], sizeof(st->Wf_im[p]));
+		}
+		for (int p = 0; p < (q < P ? q : P); p++) {
+			memset(st->W_re[p], 0, sizeof(st->W_re[p]));
+			memset(st->W_im[p], 0, sizeof(st->W_im[p]));
+			memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
+			memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
+		}
+	}
+	memset(st->X_re, 0, sizeof(st->X_re));
+	memset(st->X_im, 0, sizeof(st->X_im));
+	memset(st->x_old, 0, sizeof(st->x_old));
+}
+
+static void aec_wipe(struct aec_state *st)
+{
+	memset(st->W_re, 0, sizeof(st->W_re));
+	memset(st->W_im, 0, sizeof(st->W_im));
+	memset(st->Wf_re, 0, sizeof(st->Wf_re));
+	memset(st->Wf_im, 0, sizeof(st->Wf_im));
+	memset(st->X_re, 0, sizeof(st->X_re));
+	memset(st->X_im, 0, sizeof(st->X_im));
+	memset(st->x_old, 0, sizeof(st->x_old));
+}
+
 static void pbfdaf_process_block(struct aec_state *st,
 				 const float *far_block,
 				 const float *near_block,
@@ -463,6 +516,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 	float near_energy = 0.0f;
 	float far_energy = 0.0f;
 	float res_energy = 0.0f;   /* background residual */
+	float yb_energy = 0.0f;    /* background echo estimate */
 	float ef_energy = 0.0f;    /* foreground residual */
 
 	#pragma GCC ivdep
@@ -473,6 +527,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		eb_time[L + i] = eb;
 		e_linear[i] = ef;
 		res_energy += eb * eb;
+		yb_energy += y_time[L + i] * y_time[L + i];
 		ef_energy += ef * ef;
 		near_energy += d_val * d_val;
 		far_energy += far_block[i] * far_block[i];
@@ -604,6 +659,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		st->Sf = a * st->Sf + (1.0f - a) * ef_energy;
 		st->Sb = a * st->Sb + (1.0f - a) * res_energy;
 		st->Sd = a * st->Sd + (1.0f - a) * near_energy;
+		st->Syb = a * st->Syb + (1.0f - a) * yb_energy;
 	}
 
 	/* 6. Filter adaptation in frequency domain */
@@ -666,18 +722,20 @@ static void pbfdaf_process_block(struct aec_state *st,
 		if (st->holdoff > 0)
 			st->holdoff--;
 
+		/* Taps are kept when the poor cancellation comes with near speech (the near signal is far above what the filter
+		 * predicts as echo); when the near signal is about the size of the echo estimate the path changed and they are wiped. */
+		const bool wipe = st->Sd < AEC_WIPE_K * st->Syb;
+
 		/* a shift that did not help is undone */
 		if (st->since_shift > 0 && ++st->since_shift >= st->verify_len) {
 			st->since_shift = 0;
 			if (!cancelling && st->delay_samples >= st->delay_base + st->last_shift) {
 				st->delay_samples -= st->last_shift;
-				memset(st->W_re, 0, sizeof(st->W_re));
-				memset(st->W_im, 0, sizeof(st->W_im));
-				memset(st->Wf_re, 0, sizeof(st->Wf_re));
-				memset(st->Wf_im, 0, sizeof(st->Wf_im));
-				memset(st->X_re, 0, sizeof(st->X_re));
-				memset(st->X_im, 0, sizeof(st->X_im));
-				memset(st->x_old, 0, sizeof(st->x_old));
+				/* keep the taps: a wrong undo (double talk makes the cancellation test fail) must not wipe a good filter */
+				if (wipe)
+					aec_wipe(st);
+				else
+					aec_move_taps(st, -st->last_shift / L);
 				st->holdoff = AEC_TRACK_HOLDOFF;
 			}
 		}
@@ -691,13 +749,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 				st->low_count = 0;
 				st->best_ratio = 0.0f;
 				st->delay_samples = st->delay_base;
-				memset(st->W_re, 0, sizeof(st->W_re));
-				memset(st->W_im, 0, sizeof(st->W_im));
-				memset(st->Wf_re, 0, sizeof(st->Wf_re));
-				memset(st->Wf_im, 0, sizeof(st->Wf_im));
-				memset(st->X_re, 0, sizeof(st->X_re));
-				memset(st->X_im, 0, sizeof(st->X_im));
-				memset(st->x_old, 0, sizeof(st->x_old));
+				aec_wipe(st);
 				st->holdoff = 0;
 			}
 		}
@@ -760,21 +812,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 					st->since_shift = 1;
 					st->verify_len = fresh ? 3 * AEC_TRACK_VERIFY : AEC_TRACK_VERIFY;
 					st->low_count = 0;
-					for (int p = 0; p + shift < P; p++) {
-						memcpy(st->W_re[p], st->W_re[p + shift], sizeof(st->W_re[p]));
-						memcpy(st->W_im[p], st->W_im[p + shift], sizeof(st->W_im[p]));
-						memcpy(st->Wf_re[p], st->Wf_re[p + shift], sizeof(st->Wf_re[p]));
-						memcpy(st->Wf_im[p], st->Wf_im[p + shift], sizeof(st->Wf_im[p]));
-					}
-					for (int p = (P - shift > 0 ? P - shift : 0); p < P; p++) {
-						memset(st->W_re[p], 0, sizeof(st->W_re[p]));
-						memset(st->W_im[p], 0, sizeof(st->W_im[p]));
-						memset(st->Wf_re[p], 0, sizeof(st->Wf_re[p]));
-						memset(st->Wf_im[p], 0, sizeof(st->Wf_im[p]));
-					}
-					memset(st->X_re, 0, sizeof(st->X_re));
-					memset(st->X_im, 0, sizeof(st->X_im));
-					memset(st->x_old, 0, sizeof(st->x_old));
+					aec_move_taps(st, shift);
 				}
 				st->track_late = 0;
 				st->lag_same = 0;

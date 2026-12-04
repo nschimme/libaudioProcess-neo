@@ -769,6 +769,25 @@ signal feature that separates that near speech from residual echo, and every gai
 only the H4 16 kHz near-speech guard of A13 (dt other lower bound ≥ -0.15), that failure is a named, accepted deviation, and variant 3 is scored once
 on H8 and H9. The deviation is stated with the held-out result; the guard stays in force on H8/H9 and its figure is reported there.
 
+### AEC round 2, variant 3 (counted 3 of 12): `4972962`, scored once
+Step 10 on top of variant 2: at 16 kHz the overdrive floor 2.5 → 2.9 and the far hang +0.25 s (fixes A4). Same harness, scorer and oracle as variant 2.
+A9's unit-test, sanitizer and footprint commands were not recorded for variant 2 and were reconstructed (ASan -O1 -fsanitize=address,undefined;
+qemu build -Os).
+
+| Criterion | Variant 3 `4972962` |
+|---|---|
+| A1, A2, A5-A8, A11, A12, A14 | pass, figures within ±0.03 of variant 2 (A14: median -0.00 dB, none below -1 dB) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.32, 16k e6 +0.05, 8k e0 +0.16, 8k e6 +0.04 |
+| A4 | pass: worst 16k-d60-e6-c6 63.00 against 65.43 (-2.43; variant 2 -4.47), then 16k-d60-e6-c0 -1.71, 8k-d60-e0 -1.27 |
+| A13 | FAIL on two clauses. H3 16 kHz: **dt combined -0.020 [lb -0.0503] against -0.05** (variant 2 -0.009 [-0.039]); st echo +0.067, dt other lb -0.022 (mean +0.034), nst other -0.021 pass. H4 16 kHz: **dt other lb -0.310 against the -0.15 guard** (mean -0.226); dt combined +0.037 [lb +0.001], st echo +0.474, nst other +0.072 pass. H-A2 pass in all three rows (capped M2 36.0 against 36.0; per-file delta -4.4, -5.1, -1.7 dB) |
+| A9 | pass: 15/15 host, ASan+UBSan, qemu XBurstR2; ABI 19/19; latency 160 / 80; sweep only the inherited §4.6 item 20 |
+| A10 | pass: cycles 0.778 / 0.772 x the oracle; heap 208 520 B against 328 608 B, stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 3): segment A echo 4.34 / 4.52; segment B echo 4.24 / 4.41, other 1.62 / 1.76; segment D other 2.61 / 2.59.
+Reading: the A4 fix cost H3 double talk 0.011 in the combined lower bound, enough to miss by 0.0003. The H3 miss is not the deviation accepted after
+variant 2, so variant 3 does not qualify for H8/H9 under that decision. Variants 2 and 3 sit on one trade line (harness recovery after double talk
+against real double-talk quality); steps 6-10 found no change that moves off it within the current suppressor.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

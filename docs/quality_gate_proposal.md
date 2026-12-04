@@ -474,6 +474,13 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
   least squares with one intercept per (group, clip); C is the value with the smallest residual sum of squares, rounded down to a whole dB. The
   95 % interval of C (10 000 bootstrap resamples over clips within groups, seed 20261203) is reported. If the best C is at either end of the range
   or b ≤ 0, the result goes to the maintainer instead. The same C applies to A13, H-A4 and H-A5 at every rate. It is never re-fitted on H8 or H9.
+- *Cap fitted (2026-12-04, `scripts/echo_measure_cap_fit.py` SHA-256 `a518cc7e...205a`): **C = 36 dB**, b = +0.063 DMOS per dB, 95 % interval
+  of C 29-51 dB.* Residual sum of squares 216.9 at 10 dB, 161.3 at 30, 158.2 at 35, 159.4 at 40, 171.1 at 60. Median min(M2, 36) on the study
+  clips, oracle / `1f9ccdc` / `add2ff9` / `fde2665`: 36.0 / 36.0 / 33.9 / 19.0 (H3 16 kHz), 36.0 / 36.0 / 36.0 / 23.7 (H3 8 kHz), 29.9 / 36.0 / 34.4 / 12.6
+  (H4 16 kHz). Consequence: where both libraries reach the cap on most clips, the median ties, so H-A2 can show "no worse" but not "better";
+  beating the oracle on echo is shown by H-A1 (AECMOS echo). Scorer: `scripts/score_holdout_aec.py` SHA-256 `dd7bf780...f300` computes M2
+  (code identical to the study's), gates on the capped median and keeps whole-portion ERLE as a report-only row; validated on the synthetic
+  FA/MK set (self-deltas 0, byte-identical reruns, unprocessed microphone 0 dB) and against the study's per-clip M2 on its 50 clips (≤ 5e-7 dB).
 
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 

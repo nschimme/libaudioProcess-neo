@@ -21,7 +21,15 @@ AECMOS: pinned aecmos.py (unchanged, imported; only its onnxruntime session is c
 st/nst/dt.  Model per row: 16 kHz model Run_1663915512 (v4, scenario marker) on H3 at 16 kHz (gated) and on H3 8 kHz, H4 16/8 kHz
 (report-only; lpb, mic and output resampled to 16 kHz, lpb and mic from the native files); fullband Run_1668423760 on H4 at 48 kHz
 (gated) and 32 kHz (report-only; output resampled to 48 kHz).  The AECMOS 20 s cap is the model script's own.
-ERLE (far-end single talk): 10 log10(sum mic^2 / max(sum out^2, N x 1 LSB^2)) over the scored portion, int16 scale, per file.
+Echo measure (far-end single talk; gated, section 3i "Echo-measure study", "Bound"): M2, far-coherent ERLE, in the unclipped-bias form of
+scripts/echo_measure_study.py (SHA-256 44e87644...6ba2; align_far, delayed, _frames, m2_powers, m2_erle are copied verbatim from it).  The
+far end is aligned to the raw microphone once per clip (peak |cross-correlation| over 0-500 ms, at the scoring rate; column align_ms); over the
+scored portion, Welch spectra (Hann, 32 ms, 50 % overlap) give the bias-corrected magnitude-squared coherence ((g2 - 1/K)/(1 - 1/K), not
+clipped) of the aligned far end with the microphone and with the output; the far-coherent power is the coherence-weighted spectrum summed
+over 100 Hz..0.45 fs; M2 = 10 log10(P_mic / max(P_out, floor)), floor = 1 LSB^2 white noise in the same band.  Columns m2_o, m2_c.  The gate
+reads the per-clip capped value min(M2, M2_CAP) (M2_CAP = 36 dB): H-A2 / A13 / H-A3 (16 kHz row) = median capped candidate no more than 3 dB
+below median capped oracle.  The whole-portion ERLE, 10 log10(sum mic^2 / max(sum out^2, N x 1 LSB^2)) over the scored portion, int16 scale,
+per file (columns erle_o, erle_c), is a report-only row.  A CSV without m2 columns (older runs) is reported on the whole-portion ERLE as before.
 Deltas are candidate - oracle per file; bootstrap: 10 000 resamples over files, seed 20261203, 95% percentile interval.
 Nothing here ever selects a constant.
 """
@@ -47,6 +55,10 @@ ABS_RATES = (32000, 48000)            # the oracle writes uninitialised memory t
 MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
              ("H4", 16000): MODEL16, ("H4", 8000): MODEL16}
 GATED_ERLE = {("H3", 16000), ("H3", 8000)}
+# Per-clip cap on M2 (dB) in the gated echo measure: docs/quality_gate_proposal.md section 3i, "Bound" bullet (maintainer's decision
+# 2026-12-04): C fitted once to AECMOS echo saturation on development data by the rule written before the fit.  Not selected here.
+M2_CAP = 36.0
+M2_FRAME_S, M2_MAXLAG_S, M2_F0, M2_F1 = 0.032, 0.5, 100.0, 0.45
 MARGIN = -0.05
 _est, _sess = {}, {}
 
@@ -186,6 +198,58 @@ def lag_nst(out, mic, rate):
     return int(lags[m][np.argmax(c[m])])
 
 
+# ---------------------------------------------------------------- M2 (copied verbatim from scripts/echo_measure_study.py; only sc.ERLE_FLOOR -> ERLE_FLOOR)
+def align_far(mic, far, rate):
+    """Delay d (samples, 0..500 ms) maximising |sum_t mic[t] far[t-d]| over the whole clip."""
+    n = len(mic)
+    N = 1 << int(np.ceil(np.log2(2 * n)))
+    X = np.fft.rfft(mic.astype(np.float64), N)
+    Y = np.fft.rfft(far.astype(np.float64), N)
+    r = np.fft.irfft(X * np.conj(Y), N)[:int(round(M2_MAXLAG_S * rate)) + 1]
+    return int(np.argmax(np.abs(r)))
+
+
+def delayed(far, d, n):
+    return np.concatenate([np.zeros(d), far.astype(np.float64)])[:n]
+
+
+def _frames(x, nper):
+    hop = nper // 2
+    idx = np.arange(0, len(x) - nper + 1, hop)
+    w = sps.get_window("hann", nper)
+    return np.array([x[i:i + nper] * w for i in idx]), w
+
+
+def m2_powers(far_al, sigs, rate):
+    """far_al and each of sigs: float arrays of the scored portion.  Returns the far-coherent band power of each signal and the floor."""
+    nper = int(round(M2_FRAME_S * rate))
+    Fx, w = _frames(far_al, nper)
+    X = np.fft.rfft(Fx, axis=1)
+    K = X.shape[0]
+    norm = 2.0 / np.sum(w) ** 2                                     # one-sided 'spectrum' scaling: sum over bins ~ mean square
+    Sxx = np.mean(np.abs(X) ** 2, axis=0)
+    f = np.fft.rfftfreq(nper, 1.0 / rate)
+    band = (f >= M2_F0) & (f <= M2_F1 * rate)
+    out = []
+    for s in sigs:
+        Fy, _ = _frames(s, nper)
+        Y = np.fft.rfft(Fy, axis=1)
+        Syy = np.mean(np.abs(Y) ** 2, axis=0)
+        Sxy = np.mean(X * np.conj(Y), axis=0)
+        g2 = np.abs(Sxy) ** 2 / np.maximum(Sxx * Syy, 1e-300)
+        g2 = (g2 - 1.0 / K) / (1.0 - 1.0 / K)           # amendment 1 to the study: no clip at 0
+        out.append(float(np.sum((g2 * Syy * norm)[band])))
+    floor = float(np.sum(band) * np.sum(w ** 2) * norm * ERLE_FLOOR)   # E|X|^2 = sum w^2 for unit-variance white noise
+    return out, floor
+
+
+def m2_erle(far_al, mic, z, a, rate, info=None):
+    (pm, po), floor = m2_powers(far_al[a:], [mic[a:].astype(np.float64), z[a:].astype(np.float64)], rate)
+    if info is not None:
+        info["mic_le_floor"] = int(pm <= floor)
+    return 10 * np.log10(max(pm, 1e-30) / max(po, floor))
+
+
 def job(args):
     row, rate = args
     res = dict(set=row["set"], subset=row["subset"], pair=row["pair"], rate=rate, err="")
@@ -216,6 +280,11 @@ def job(args):
         model = MOS_MODEL[(row["set"], rate)]
         res["model"] = model
         lpb_m, mic_m = to_i16(rs(lpb, mr, fs)).astype(np.float64) / 32768, to_i16(rs(mic, mr, fs)).astype(np.float64) / 32768
+        far_al = None
+        if scen == "st":
+            d = align_far(mic_r, lpb_r, rate)           # once per clip, from the raw microphone (not from any library output)
+            far_al = delayed(lpb_r, d, n)
+            res["align_ms"] = 1000.0 * d / rate
         for nm in ("c" if rate in ABS_RATES else "oc"):
             y = run_lib(CFG["libs"][nm], rate, lpb_r, mic_r, f"{tag}_{nm}")
             if len(y) != n:
@@ -228,6 +297,8 @@ def job(args):
             eo = float(np.sum(z[a:].astype(np.float64) ** 2))
             N = n - a
             res["erle_" + nm] = 10 * np.log10(max(e_in, 1.0) / max(eo, ERLE_FLOOR * N))
+            if far_al is not None:
+                res["m2_" + nm] = m2_erle(far_al, mic_r, z, a, rate)
             enh = rs(z.astype(np.float64) / 32768, mr, rate)
             try:
                 echo, other = mos(model, scen, lpb_m, mic_m, enh, mr, start_s)
@@ -330,6 +401,14 @@ def make_report(r, lat, info, noise_lines, meta):
     ok["d_echo"] = ok.echo_c - ok.echo_o
     ok["d_other"] = ok.other_c - ok.other_o
     ok["d_erle"] = ok.erle_c - ok.erle_o
+    has_m2 = "m2_c" in ok.columns
+    if has_m2:
+        for nm in ("o", "c"):
+            if "m2_" + nm in ok.columns:
+                ok["m2cap_" + nm] = ok["m2_" + nm].clip(upper=M2_CAP)
+        ok["d_m2cap"] = ok.m2cap_c - ok.m2cap_o
+    else:
+        P("\nNote: this CSV has no m2 columns (an older run): the echo measure below is the whole-portion ERLE, as before.")
     verdict = []
     for s in ("H3", "H4"):
         for rate in RATES[s]:
@@ -344,13 +423,17 @@ def make_report(r, lat, info, noise_lines, meta):
                     if not len(h):
                         continue
                     P(f"**{sub}**, n={len(h)}: echo-DMOS mean {h.echo_c.mean():.3f} median {h.echo_c.median():.3f}; other-DMOS mean {h.other_c.mean():.3f} median {h.other_c.median():.3f}"
-                      + (f"; ERLE median {h.erle_c.median():.2f} dB, mean {h.erle_c.mean():.2f} dB" if SCEN[sub] == "st" else ""))
+                      + (f"; whole-portion ERLE median {h.erle_c.median():.2f} dB, mean {h.erle_c.mean():.2f} dB" if SCEN[sub] == "st" else "")
+                      + (f"; M2 capped at {M2_CAP:g} dB median {h.m2cap_c.median():.2f} dB, uncapped median {h.m2_c.median():.2f} dB, at the cap {int((h.m2_c >= M2_CAP).sum())} of {len(h)}"
+                         if SCEN[sub] == "st" and has_m2 else ""))
                 st = g[g.subset == "farend-singletalk"]
                 if len(st):
-                    verdict.append(f"H-A3 ({s} {rate} Hz) ERLE: report-only, candidate median {st.erle_c.median():.2f} dB")
+                    if has_m2:
+                        verdict.append(f"H-A3 ({s} {rate} Hz) M2: report-only, candidate median capped {st.m2cap_c.median():.2f} dB, uncapped {st.m2_c.median():.2f} dB")
+                    verdict.append(f"H-A3 ({s} {rate} Hz) whole-portion ERLE: report-only, candidate median {st.erle_c.median():.2f} dB")
                 verdict.append(f"H-A3 ({s} {rate} Hz) AECMOS ({MOS_MODEL[(s, rate)].split('_Stage')[0]}): report-only, absolute (see section above)")
                 continue
-            P(f"\n## {s} at {rate} Hz  (AECMOS {MOS_MODEL[(s, rate)].split('_Stage')[0]}: {'GATED' if mos_gated else 'report-only'}; ERLE: {'GATED' if (s, rate) in GATED_ERLE else 'report-only'})\n")
+            P(f"\n## {s} at {rate} Hz  (AECMOS {MOS_MODEL[(s, rate)].split('_Stage')[0]}: {'GATED' if mos_gated else 'report-only'}; {'M2' if has_m2 else 'ERLE'}: {'GATED' if (s, rate) in GATED_ERLE else 'report-only'})\n")
             lbs = {}
             for sub in SCEN_ORDER:
                 h = g[g.subset == sub]
@@ -370,7 +453,14 @@ def make_report(r, lat, info, noise_lines, meta):
                     lbs[(sc, "other")] = so["lo"]
                 if sc == "st":
                     sr_ = bstat(h.d_erle)
-                    P(f"  - ERLE (dB) oracle median {h.erle_o.median():.2f} candidate median {h.erle_c.median():.2f}; per-file delta {fs_(sr_)}")
+                    if has_m2:
+                        sm = bstat(h.d_m2cap)
+                        P(f"  - M2 capped at {M2_CAP:g} dB (dB): oracle median {h.m2cap_o.median():.2f} candidate median {h.m2cap_c.median():.2f}; per-file delta {fs_(sm)}  <- gated" if (s, rate) in GATED_ERLE
+                          else f"  - M2 capped at {M2_CAP:g} dB (dB): oracle median {h.m2cap_o.median():.2f} candidate median {h.m2cap_c.median():.2f}; per-file delta {fs_(sm)}")
+                        P(f"  - M2 uncapped (dB): oracle median {h.m2_o.median():.2f} candidate median {h.m2_c.median():.2f}; clips at the cap (M2 >= {M2_CAP:g}): oracle {int((h.m2_o >= M2_CAP).sum())} of {len(h)}, candidate {int((h.m2_c >= M2_CAP).sum())} of {len(h)}")
+                        P(f"  - whole-portion ERLE (dB), report-only: oracle median {h.erle_o.median():.2f} candidate median {h.erle_c.median():.2f}; per-file delta {fs_(sr_)}")
+                    else:
+                        P(f"  - ERLE (dB) oracle median {h.erle_o.median():.2f} candidate median {h.erle_c.median():.2f}; per-file delta {fs_(sr_)}")
                 if sc == "nst" and "lag_o" in h:
                     for nm, nmx in (("o", "oracle"), ("c", "candidate")):
                         k = CFG_LAT(lat, nm, rate)
@@ -387,11 +477,16 @@ def make_report(r, lat, info, noise_lines, meta):
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p1 else 'FAIL'}  [{detail}]{inval}")
             st = g[g.subset == "farend-singletalk"]
             if len(st):
-                mo, mc = float(st.erle_o.median()), float(st.erle_c.median())
+                if has_m2:
+                    mo, mc = float(st.m2cap_o.median()), float(st.m2cap_c.median())
+                    what = f"median M2 capped at {M2_CAP:g} dB"
+                else:
+                    mo, mc = float(st.erle_o.median()), float(st.erle_c.median())
+                    what = "median ERLE"
                 p2 = mc >= mo - 3.0
                 nm = "H-A2" if s == "H3" else "H-A3 (16/8 kHz row vs oracle)"
                 gated = (s, rate) in GATED_ERLE
-                verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [median ERLE oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
+                verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [{what} oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
                                f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
             if not mos_gated:
                 verdict.append(f"AECMOS ({s} {rate} Hz): report-only")

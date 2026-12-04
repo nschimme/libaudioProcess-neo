@@ -698,10 +698,10 @@ Reading: the Kalman stage fixes the synthetic convergence and path-change cells 
 (A14, nst). Not yet: double talk on real recordings (A13) and on the harness (A3, A4), H3 ERLE (-4.6 dB against a -3 dB bound), and cycles.
 
 ### AEC round 2, H-A2 re-scored under the capped far-coherent ERLE (§3i echo-measure study; scorer `dd7bf780...`; not new counted variants)
-All 300 far-end single-talk pairs of H3 (16, 8 kHz) and H4 (16 kHz, report-only). Oracle median min(M2, 36) is 36.0 dB in every group (oracle
+All 300 far-end single-talk pairs of H3 (16, 8 kHz) and H4 (16 kHz). Under §3i A13, H4 at 16 kHz is gated (H-A1 and H-A2); the scorer's report-only tag follows §3e and does not apply to A13. Oracle median min(M2, 36) is 36.0 dB in every group (oracle
 at the cap on 190, 216, 183 of 300 clips), so the bound is a candidate median ≥ 33 dB. Candidate median (difference); mean per-file delta [95 % interval]:
 
-| Build | H3 16 kHz | H3 8 kHz | H4 16 kHz (report-only) |
+| Build | H3 16 kHz | H3 8 kHz | H4 16 kHz (gated by A13 in §3i; the scorer labels it report-only, after §3e) |
 |---|---|---|---|
 | row 0 `fde2665` | 17.97 (-18.0) FAIL; -11.3 [-12.5, -10.2] | 22.01 (-14.0) FAIL; -10.9 [-12.2, -9.7] | 19.34 (-16.7); -9.6 [-11.0, -8.2] |
 | variant 1 `add2ff9` | 34.95 (-1.1) pass; -4.8 [-5.8, -3.7] | 36.00 (0.0) pass; -4.7 [-6.0, -3.5] | 35.87 (-0.1); -2.3 [-3.5, -1.1] |

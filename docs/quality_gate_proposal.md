@@ -499,6 +499,13 @@ variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-po
 5. *Scorer:* `scripts/score_holdout_aec.py` SHA-256 `0c178d3e...3af4` (adds explicit §3i A13 verdict lines for H4 at 16 kHz). Validated on the
    synthetic FA/MK set (oracle against itself: all lower bounds +0.0000, pass; two runs byte-identical).
 
+**Amendment 4 to §3i (2026-12-04, maintainer's decision, after variant 3 and development step 11): development on the full H3 and H4 sets.**
+The limit of 50 clips per scenario for exploratory runs is dropped: H3 and H4 are spent development data (never evidence), and exploratory runs
+may use all of them. Reason: on 50 clips the double-talk lower bounds cannot resolve the margins that decide a counted run. Every build of steps
+5-11 sits within about 0.01 of the H3 double-talk combined bound, and variant 3's 50-clip projection (lb -0.011) missed its full-set value
+(-0.050) by four times that. Counted runs are unchanged (full harness grid plus A13/A14 on the full sets, at most 12, each listed in §6); H8 and H9
+stay sealed and remain the only evidence.
+
 **After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant.
 
 ## 4. Report-only (never blocking)

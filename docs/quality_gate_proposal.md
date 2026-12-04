@@ -697,6 +697,21 @@ Report-only AECMOS at 16 kHz (oracle / variant 1): segment A echo 4.34 / 4.57; s
 Reading: the Kalman stage fixes the synthetic convergence and path-change cells and the H4 echo, and keeps the near speaker on real recordings
 (A14, nst). Not yet: double talk on real recordings (A13) and on the harness (A3, A4), H3 ERLE (-4.6 dB against a -3 dB bound), and cycles.
 
+### AEC round 2, H-A2 re-scored under the capped far-coherent ERLE (§3i echo-measure study; scorer `dd7bf780...`; not new counted variants)
+All 300 far-end single-talk pairs of H3 (16, 8 kHz) and H4 (16 kHz, report-only). Oracle median min(M2, 36) is 36.0 dB in every group (oracle
+at the cap on 190, 216, 183 of 300 clips), so the bound is a candidate median ≥ 33 dB. Candidate median (difference); mean per-file delta [95 % interval]:
+
+| Build | H3 16 kHz | H3 8 kHz | H4 16 kHz (report-only) |
+|---|---|---|---|
+| row 0 `fde2665` | 17.97 (-18.0) FAIL; -11.3 [-12.5, -10.2] | 22.01 (-14.0) FAIL; -10.9 [-12.2, -9.7] | 19.34 (-16.7); -9.6 [-11.0, -8.2] |
+| variant 1 `add2ff9` | 34.95 (-1.1) pass; -4.8 [-5.8, -3.7] | 36.00 (0.0) pass; -4.7 [-6.0, -3.5] | 35.87 (-0.1); -2.3 [-3.5, -1.1] |
+| V8 `19f87dd` (reference) | 32.88 (-3.1) FAIL; +2.3 [+1.0, +3.7] | 36.00 (0.0) pass; +1.2 [+0.0, +2.4] | 33.44 (-2.6); +3.3 [+1.9, +4.8] |
+| `1f9ccdc` (development, exploratory) | 36.00 (0.0) pass; -4.4 [-5.4, -3.3] | 36.00 (0.0) pass; -5.1 [-6.4, -3.8] | 36.00 (0.0); -1.5 [-2.6, -0.3] |
+
+Whole-portion ERLE medians (report-only), oracle 13.3 / 15.4 / 8.9 dB; `1f9ccdc` 9.4 / 9.8 / 8.1. Variant 1's A13 verdict changes on H-A2 only (now
+pass); its other A13 failures stand. Reading: the median gate passes the current builds because half the clips sit at the cap for both libraries;
+on the clips below the cap the oracle still removes more far-coherent echo (mean delta -4 to -5 dB on H3), which is development work, not a pass.
+
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
 tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for

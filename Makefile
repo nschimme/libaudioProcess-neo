@@ -1,3 +1,6 @@
+# directory of this Makefile's tools/gate (valid when the Makefile is used with `make -C TREE -f REPO/Makefile`)
+GATE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))tools/gate
+
 CROSS_COMPILE ?= mipsel-linux-
 
 CC      = $(CROSS_COMPILE)gcc
@@ -68,3 +71,26 @@ eval-quality: process_wav
 	python3 scripts/eval_quality_tcd.py $(BASELINE) $(CANDIDATE)
 
 .PHONY: all clean size test bench process_wav eval-quality
+
+# ---- release-gate tests (tools/gate): unit tests and the AEC defect sweep under ASan+UBSan on the host, and as MIPS binaries under QEMU.
+# QEMU defaults to the Thingino fork's XBurstR2 model; override with e.g. QEMU="$(PREFIX)/bin/qemu-mipsel -cpu XBurstR2 -L /usr/mipsel-linux-gnu".
+GATE_OUT ?= build/gate
+QEMU ?= qemu-mipsel -cpu XBurstR2 -L /usr/mipsel-linux-gnu
+UNIT_SRC = $(addprefix src/, aec.c agc.c ns.c biquad.c config.c hpf.c lpf.c drc.c eq.c drc_eq.c howling.c fft.c) tests/unit_tests.c
+SWEEP_SRC = $(GATE_DIR)/test/sweep.c src/aec.c src/fft.c src/config.c
+
+test-asan:
+	@mkdir -p $(GATE_OUT)
+	gcc -std=c11 -D_GNU_SOURCE -DNS_TEST_HOOKS -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -rdynamic -Isrc $(UNIT_SRC) -ldl -lm -o $(GATE_OUT)/unit_asan
+	$(GATE_OUT)/unit_asan
+	gcc -std=c11 -D_GNU_SOURCE -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc $(SWEEP_SRC) -lm -o $(GATE_OUT)/sweep_asan
+	$(GATE_OUT)/sweep_asan
+
+test-mips:
+	@mkdir -p $(GATE_OUT)
+	$(CROSS_COMPILE)gcc -std=c11 -D_GNU_SOURCE -DNS_TEST_HOOKS -DMIPS_FPU_LE -Os -rdynamic -Isrc $(UNIT_SRC) -ldl -lm -o $(GATE_OUT)/unit_mips
+	$(QEMU) $(GATE_OUT)/unit_mips
+	$(CROSS_COMPILE)gcc -std=c11 -D_GNU_SOURCE -DMIPS_FPU_LE -Os -Isrc $(SWEEP_SRC) -lm -o $(GATE_OUT)/sweep_mips
+	$(QEMU) $(GATE_OUT)/sweep_mips
+
+.PHONY: test-asan test-mips

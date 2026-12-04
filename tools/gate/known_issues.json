@@ -1,0 +1,30 @@
+{
+  "_comment": "Accepted/known items. A criterion that FAILs on exactly such an item shows as WARN as long as the measured value is no worse than the recorded value (+ tolerance); a worse value, or a failure of any other clause, is a FAIL. Remove an entry when the item is fixed.",
+  "items": [
+    {
+      "id": "sweep-item-20",
+      "criterion": "A9 sweep",
+      "doc": "docs/modern_replacement_architecture.md section 4.6 item 20 (open, minor): slower recovery after a full-scale square-wave far end at 8 kHz",
+      "metric": "shortfall_db",
+      "recorded": {"asan": 5.96, "mips": 5.96},
+      "tolerance": 0.02,
+      "meaning": "dB by which the ERLE of a stream played through an instance that saw 4 s of full-scale square far end plus 3 s of silence stays below a fresh instance (8 kHz case 0); the sweep rule is shortfall < 3 dB"
+    },
+    {
+      "id": "a13-h4-dt-other-guard",
+      "criterion": "A13 H-A1 H4 16000 Hz dt other (guard) lb",
+      "doc": "docs/quality_gate_proposal.md section 6, maintainer's decision after variant 4 (9aeb554): variant 4 (ac085b4) goes to H8/H9 with the H4 near-speech guard as the named deviation",
+      "metric": "lower_bound",
+      "recorded": -0.2388,
+      "tolerance": 0.001
+    },
+    {
+      "id": "aec-latency-vs-oracle",
+      "criterion": "A9 latency",
+      "doc": "docs/quality_gate_proposal.md section 3h A9: the latency bound is the round's baseline HEAD (160 samples at 16 kHz, 80 at 8 kHz); the oracle's 112 is lower. Applies only while the baseline is the oracle (or any build with lower latency)",
+      "metric": "samples",
+      "recorded": {"16000": 160, "8000": 80},
+      "tolerance": 0
+    }
+  ]
+}

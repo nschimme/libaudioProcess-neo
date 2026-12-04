@@ -116,6 +116,14 @@
 #define AEC_FLOOR_M2        0.0003f
 #endif
 
+#ifndef AEC_GAMMA
+#define AEC_GAMMA       0.55f   /* weight of the fast echo evidence in the coherence gain */
+#endif
+#define AEC_GAM_MS      8.0f   /* its smoothing time */
+#ifndef AEC_COH_S
+#define AEC_COH_S       0.1f   /* smoothing time of the coherence statistics, seconds (was 0.025; with the fast evidence below the release stays quick) */
+#endif
+
 /* Frequency-domain Kalman filter of the echo path (partitioned-block FDKF with a diagonal state covariance) */
 #define AEC_KF_A2REF    0.99f  /* state transition factor squared, per 4 ms (a random walk of the filter taps) */
 #define AEC_KF_BETA     0.85f  /* smoothing of the error power the observation-noise estimate is taken from */
@@ -183,6 +191,8 @@ struct aec_state {
 	float Psi[AEC_MAX_BINS];
 	float kf_a2;              /* state transition factor squared, per block */
 	float wbar[AEC_MAX_BINS]; /* energy of the filter taps summed over the partitions, as of the previous block */
+	float k_lam, k_beta, k_pm, k_fl, k_acc, k_best, k_ag;   /* per-instance smoothing factors, scaled by the block duration */
+	float gam[AEC_MAX_BINS];  /* echo-estimate to microphone power ratio per bin, smoothed over about 8 ms */
 	float k_as, k_cb, k_cbs, k_am, k_a, k_asd, k_flmax, k_ifft;   /* per-instance constants (smoothing factors, scales) */
 	float Syb;                /* smoothed energy of the background echo estimate */
 	float Sd;                 /* smoothed block energy of the near signal */
@@ -491,7 +501,7 @@ static void aec_kf_update(struct aec_state *st, const float *Er, const float *Ei
 	const int p_split = P - st->x_pos;
 	for (int k = 0; k < K; k++) {
 		const float e2 = Er[k] * Er[k] + Ei[k] * Ei[k];
-		st->PEs[k] = AEC_KF_BETA * st->PEs[k] + (1.0f - AEC_KF_BETA) * e2;
+		st->PEs[k] = st->k_beta * st->PEs[k] + (1.0f - st->k_beta) * e2;
 		const float ps = st->PEs[k] - S[k];
 		const float fl = AEC_KF_PSIFLOOR * st->PEs[k];
 		const float den = AEC_KF_MU / (S[k] + (ps > fl ? ps : fl) + 1e-9f);   /* gain multiplier over the predicted error power */
@@ -576,7 +586,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		memcpy(e_linear, near_block, L * sizeof(float));
 
 	/* 4. Power tracking & Double-Talk Detection (DTD) */
-	const float lambda = 0.90f;
+	const float lambda = st->k_lam;
 	const float *X_pw_0 = st->X_pw[st->x_pos];
 
 	#pragma GCC ivdep
@@ -621,7 +631,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 				st->floor_win[i] = st->far_lvl;
 			st->floor_cur = st->far_lvl;
 		} else {
-			st->far_lvl = 0.8f * st->far_lvl + 0.2f * (far_energy + 1.0f);
+			st->far_lvl = st->k_fl * st->far_lvl + (1.0f - st->k_fl) * (far_energy + 1.0f);
 		}
 		if (st->far_lvl < st->floor_cur)
 			st->floor_cur = st->far_lvl;
@@ -655,8 +665,8 @@ static void pbfdaf_process_block(struct aec_state *st,
 		float dy = Py[k] - st->mPy[k];
 		cov += de * dy;
 		var += dy * dy;
-		st->mPe[k] += 0.05f * de;
-		st->mPy[k] += 0.05f * dy;
+		st->mPe[k] += st->k_pm * de;
+		st->mPy[k] += st->k_pm * dy;
 	}
 	if (far_active) {
 		float ratio = sumPy / (sumPe + 1.0f);
@@ -703,13 +713,13 @@ static void pbfdaf_process_block(struct aec_state *st,
 		 * amount and shift the weights down, so the filter span is spent on
 		 * the echo instead of on the dead time before it. */
 		/* How well does the linear filter cancel while it adapts? */
-		st->acc_near = 0.98f * st->acc_near + near_energy;
-		st->acc_res = 0.98f * st->acc_res + res_energy;
+		st->acc_near = st->k_acc * st->acc_near + near_energy;
+		st->acc_res = st->k_acc * st->acc_res + res_energy;
 		const int cancelling = st->acc_res < 0.5f * st->acc_near;   /* at least 3 dB */
 		/* cancellation relative to the best this filter recently achieved: a
 		 * sudden 10 dB loss means the echo path changed under it */
 		const float ratio = st->acc_near / (st->acc_res + 1.0f);
-		st->best_ratio = ratio > st->best_ratio ? ratio : st->best_ratio * 0.9995f;
+		st->best_ratio = ratio > st->best_ratio ? ratio : st->best_ratio * st->k_best;
 		/* a loss of cancellation only counts as a changed path while the error still holds echo (is coherent with the far
 		 * end at the independent lag); near speech at the level of the echo makes the ratio fall as well */
 		const int collapsed = ratio < 0.1f * st->best_ratio && st->best_ratio > 10.0f && st->rr_avg > AEC_RR_THR;
@@ -821,7 +831,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		const float a_s = st->k_as;
 		const float eps = 1e-6f * (float)N * (float)N;
 		/* An exponentially smoothed magnitude-squared coherence of two unrelated signals reads about
-		 * 1/Neff, Neff = (1 + a) / (1 - a) frames (0.08 at 16 kHz, 0.16 at 8 kHz), and a gain of 1 - c
+		 * 1/Neff, Neff = (1 + a) / (1 - a) frames (0.02 at 16 kHz, 0.04 at 8 kHz with the 100 ms smoothing), and a gain of 1 - c
 		 * then shaves the near speaker whenever the loopback carries signal without echo (defect 16).
 		 * The echo coherences below are corrected for that bias: c' = (c - b) / (1 - b), floored at 0. */
 		const float cb = st->k_cb;
@@ -979,6 +989,18 @@ static void pbfdaf_process_block(struct aec_state *st,
 			c_dy[k] = (c_dy[k] - cb) * cb_scale;
 			if (c_dy[k] < 0.0f)
 				c_dy[k] = 0.0f;
+			/* Fast echo evidence: the share of the microphone power in this bin that the echo estimate explains, over about
+			 * 8 ms. The coherences above carry 25 ms of memory, so after near speech ends (or in the first blocks of an echo burst
+			 * that follows it) they still read "near speech" and the echo passes; this does not. Half weight: the full ratio
+			 * is noisy in double talk and costs near-speech quality (H3 dt other -0.28 at weight 1, -0.02 at 0.5). */
+			{
+				float r = yy / (dd + eps);
+				r = r > 1.0f ? 1.0f : r;
+				st->gam[k] = st->k_ag * st->gam[k] + (1.0f - st->k_ag) * r;
+				const float gv = AEC_GAMMA * st->gam[k];
+				if (gv > c_dy[k])
+					c_dy[k] = gv;
+			}
 		}
 		{
 			int ka = (int)(300.0f * (float)N / fs), kb = (int)(3500.0f * (float)N / fs);
@@ -1159,11 +1181,23 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 		st->k_am = powf(0.98f, dur);
 		st->k_a = powf(0.95f, dur);
 		st->k_asd = powf(0.9f, dur);
-		st->k_as = expf(-(float)st->block_len / ((float)sample_rate * 0.025f));
+		st->k_as = expf(-(float)st->block_len / ((float)sample_rate * AEC_COH_S));
 		st->k_cb = (1.0f - st->k_as) / (1.0f + st->k_as);
 		st->k_cbs = 1.0f / (1.0f - st->k_cb);
 		st->k_flmax = (float)st->block_len * 1073741824.0f * powf(10.0f, AEC_FLOOR_MAX_DBFS / 10.0f);
 		st->k_ifft = 2.0f / (float)st->fft_len;
+	}
+	{
+		/* Smoothing factors are per second (referred to the 4 ms block of 16 kHz, where they are unchanged); the counts of
+		 * the tracked-delay logic and the lag hysteresis stay in blocks (tried per second at 8 kHz: no gain, H3 8 kHz). */
+		const float r = (float)st->block_len / (float)sample_rate / 0.004f;
+		st->k_lam = powf(0.9f, r);
+		st->k_beta = powf(AEC_KF_BETA, r);
+		st->k_pm = 1.0f - powf(0.95f, r);
+		st->k_fl = powf(0.8f, r);
+		st->k_acc = powf(0.98f, r);
+		st->k_best = powf(0.9995f, r);
+		st->k_ag = expf(-(float)st->block_len / ((float)sample_rate * AEC_GAM_MS * 0.001f));
 	}
 	st->kf_a2 = powf(AEC_KF_A2REF, ((float)st->block_len / (float)sample_rate) / 0.004f);
 	aec_kf_reset(st);

@@ -83,6 +83,16 @@
 #ifndef AEC_OD_ECHO
 #define AEC_OD_ECHO         2.5f
 #endif
+/* 16 kHz only (measured there, like the per-bin overdrive weighting below): a higher overdrive floor while the near-speech state is off
+ * lowers the echo that passes in double talk, and so what is left in the first 0.1 s after near speech stops; and the suppressor stays
+ * on for this long after the last far signal, so the echo of a pause inside far speech does not pass the linear stage alone
+ * (recovery after double talk, harness A4, noise-free). */
+#ifndef AEC_OD_ECHO16
+#define AEC_OD_ECHO16       2.9f
+#endif
+#ifndef AEC_HANG16_S
+#define AEC_HANG16_S        0.25f
+#endif
 /* near-speech state: the error is coherent with the microphone (c_de) and the microphone is not coherent with the echo (c_avg) */
 #define AEC_NS_SET_DE       0.95f
 #define AEC_NS_SET_XD       0.10f
@@ -256,6 +266,7 @@ struct aec_state {
 	float Sdd[AEC_MAX_BINS], See[AEC_MAX_BINS], Syy[AEC_MAX_BINS];
 	float Sde_re[AEC_MAX_BINS], Sde_im[AEC_MAX_BINS];
 	int   far_hang;
+	int   far_hang_extra;   /* blocks added to the far hang (16 kHz only) */
 	int   near_state;
 	int   lag_prev, lag_same;
 	float cxd_avg;
@@ -662,7 +673,7 @@ static void pbfdaf_process_block(struct aec_state *st,
 		far_sig = far_active && (st->far_lvl > AEC_FAR_SNR * fl || st->far_lvl > fl_max);
 	}
 	if (far_sig)
-		st->far_hang = P;
+		st->far_hang = P + st->far_hang_extra;
 	else if (st->far_hang > 0)
 		st->far_hang--;
 
@@ -1076,8 +1087,11 @@ static void pbfdaf_process_block(struct aec_state *st,
 			if (c_avg > AEC_EM_THR && c_avg > st->echo_mem)
 				st->echo_mem = c_avg;
 			const bool no_echo = st->echo_mem <= 0.0f;
-			if (!st->near_state && od < AEC_OD_ECHO)
-				od = AEC_OD_ECHO;
+			{
+				const float od_e = (fs > AEC_OD_MINFS && fs < AEC_OD_MAXFS) ? AEC_OD_ECHO16 : AEC_OD_ECHO;
+				if (!st->near_state && od < od_e)
+					od = od_e;
+			}
 #ifdef AEC_DIAG
 			st->dg_cde = c_avg; st->dg_cxd = od; st->dg_hard = (float)(st->near_state + 2 * no_echo);
 #endif
@@ -1241,6 +1255,8 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 	for (int k = 0; k < AEC_MAX_BINS; k++) st->PEs[k] = 0.0f;
 	st->lag_acc = -1;
 	st->far_pow_thd = (cfg.user_mode && cfg.far_pow_thd > 0.0f) ? cfg.far_pow_thd : 50.0f;
+	st->far_hang_extra = (sample_rate > AEC_OD_MINFS && sample_rate < AEC_OD_MAXFS) ?
+		(int)(AEC_HANG16_S * (float)sample_rate / (float)st->block_len) : 0;
 	st->safe_suppression = (cfg.user_mode && cfg.safe_suppression > 0.0f) ? cfg.safe_suppression : 1.0f;
 	st->chassis_margin_db = 4.5f;
 

@@ -123,6 +123,13 @@
 #ifndef AEC_COH_S
 #define AEC_COH_S       0.1f   /* smoothing time of the coherence statistics, seconds (was 0.025; with the fast evidence below the release stays quick) */
 #endif
+/* Overdrive per bin at 16 kHz only (measured there; 8 kHz loses double-talk quality in harness A3, higher rates are unmeasured): reduced
+ * where the echo estimate explains little of the error power and the echo coherence is low (near speech in double talk, where the
+ * full overdrive takes the near speaker down with the echo). */
+#define AEC_OD_R0       2.0f   /* echo-estimate to error power ratio per bin at which the overdrive is full */
+#define AEC_OD_C        0.5f   /* echo coherence at which the overdrive is full */
+#define AEC_OD_MINFS    15000.0f   /* applied for AEC_OD_MINFS < fs < AEC_OD_MAXFS */
+#define AEC_OD_MAXFS    17000.0f
 
 /* Frequency-domain Kalman filter of the echo path (partitioned-block FDKF with a diagonal state covariance) */
 #define AEC_KF_A2REF    0.99f  /* state transition factor squared, per 4 ms (a random walk of the filter taps) */
@@ -1080,8 +1087,16 @@ static void pbfdaf_process_block(struct aec_state *st,
 				if (g > 1.0f) g = 1.0f;
 				if (st->near_state)
 					g = c_de[k] > 1.0f ? 1.0f : c_de[k];
-				else if (od > 1.0f)
-					g = powf(g, od);
+				else if (od > 1.0f) {
+					float odk = od;
+					if (fs > AEC_OD_MINFS && fs < AEC_OD_MAXFS) {
+						float q = st->Syy[k] / (st->See[k] * AEC_OD_R0 + eps);
+						const float q2 = c_dy[k] * (1.0f / AEC_OD_C);
+						if (q2 > q) q = q2;
+						odk = 1.0f + (od - 1.0f) * (q > 1.0f ? 1.0f : q);
+					}
+					g = powf(g, odk);
+				}
 
 				if (k >= st->restrain_bin_start && k <= st->restrain_bin_end && st->restrain_factor > 0.0f)
 					g *= (1.0f - st->restrain_factor);

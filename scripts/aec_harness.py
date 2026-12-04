@@ -17,6 +17,7 @@ import numpy as np
 from scipy import signal as sps
 
 BASE_SEED = 20261203
+SEED_OFFSET = 0   # --seed-offset: added to every per-instance seed (not to the bootstrap seed)
 SEALED = {"FG", "ML"}
 DEV = ("FA", "MK")
 SEG = {"A": (0, 8), "B": (8, 14), "C": (14, 19), "D": (19, 23), "E": (23, 29)}   # seconds
@@ -141,7 +142,7 @@ def gen_grid_stream(spec, refs_dir, zip_path, speakers):
     fs, i = spec["fs"], spec["inst"]
     pairing = spec.get("pairing", i // 4)
     far_spk, near_spk = (speakers[0], speakers[1]) if pairing == 0 else (speakers[1], speakers[0])
-    rng = np.random.default_rng(BASE_SEED + i)
+    rng = np.random.default_rng(SEED_OFFSET + BASE_SEED + i)
     far25 = concat_speech(load_pool(far_spk, fs, refs_dir, zip_path), rng, 25, fs)
     near10 = concat_speech(load_pool(near_spk, fs, refs_dir, zip_path), rng, 10, fs)
     far25 = scale_to_dbfs(far25, fs, LEVEL_DB)
@@ -156,12 +157,12 @@ def gen_grid_stream(spec, refs_dir, zip_path, speakers):
     near[sec(19):sec(23)] = near10[sec(6):sec(10)]
     c = C_FACTOR * np.sqrt(np.mean(far25 ** 2))
     y = c * np.tanh(far / c)
-    hA = make_path(fs, spec["d"], np.random.default_rng(BASE_SEED + 100 + i))
+    hA = make_path(fs, spec["d"], np.random.default_rng(SEED_OFFSET + BASE_SEED + 100 + i))
     if spec.get("d_e") is not None:
         dE = int(round(spec["d_e"] * fs / 1000))
     else:
         dE = int(round(D_CHANGE * int(round(spec["d"] * fs / 1000))))
-    hE = make_path_samples(fs, dE, np.random.default_rng(BASE_SEED + 200 + i))
+    hE = make_path_samples(fs, dE, np.random.default_rng(SEED_OFFSET + BASE_SEED + 200 + i))
     eA = sps.fftconvolve(y, hA)[:N]
     eE = sps.fftconvolve(y, hE)[:N]
     echo = eA.copy()
@@ -170,7 +171,7 @@ def gen_grid_stream(spec, refs_dir, zip_path, speakers):
     g = 10 ** ((active_level_db(far, fs) + cpl - active_level_db(echo, fs)) / 20)
     echo *= g
     near = scale_to_dbfs(near, fs, LEVEL_DB + cpl - spec["echo_db"])
-    noise = np.random.default_rng(BASE_SEED + 300 + i).standard_normal(N) * 10 ** (NOISE_DBFS / 20) * 32768
+    noise = np.random.default_rng(SEED_OFFSET + BASE_SEED + 300 + i).standard_normal(N) * 10 ** (NOISE_DBFS / 20) * 32768
     mic = echo + near + noise
     mic_nf = echo + near                                               # amendment 2: noise-free run, mic noise zero
     b0, b1 = sec(8), sec(14)
@@ -207,10 +208,10 @@ def gen_div_stream(kind, fs, d_ms):
 
 
 def gen_silent_stream(fs, inst, refs_dir, zip_path, speakers):
-    rng = np.random.default_rng(BASE_SEED + inst)
+    rng = np.random.default_rng(SEED_OFFSET + BASE_SEED + inst)
     spk = speakers[inst % 2]
     near = scale_to_dbfs(concat_speech(load_pool(spk, fs, refs_dir, zip_path), rng, 10, fs), fs, NEAR_LEVEL_DB)
-    noise = np.random.default_rng(BASE_SEED + 300 + inst).standard_normal(len(near)) * 10 ** (NOISE_DBFS / 20) * 32768
+    noise = np.random.default_rng(SEED_OFFSET + BASE_SEED + 300 + inst).standard_normal(len(near)) * 10 ** (NOISE_DBFS / 20) * 32768
     return dict(far=np.zeros(len(near), np.int16), mic=to_i16(near + noise))
 
 
@@ -372,9 +373,10 @@ def task_stage2(args):
 
 
 # ----------------------------------------------------------------------------- orchestration
-def set_globals(tail_db, floor, level_db, coupling_db):
-    global TAIL_REL_DB, ERLE_FLOOR, LEVEL_DB, COUPLING_DB
+def set_globals(tail_db, floor, level_db, coupling_db, seed_offset=0):
+    global TAIL_REL_DB, ERLE_FLOOR, LEVEL_DB, COUPLING_DB, SEED_OFFSET
     TAIL_REL_DB, ERLE_FLOOR, LEVEL_DB, COUPLING_DB = tail_db, floor, level_db, coupling_db
+    SEED_OFFSET = seed_offset
 
 
 def cell_name(fs, d, e):
@@ -412,6 +414,7 @@ def main():
     ap.add_argument("--erle-floor", type=float, default=ERLE_FLOOR, help="output energy floor in ERLE, LSB^2 per sample (default 1)")
     ap.add_argument("--level-db", type=float, default=LEVEL_DB, help="active-speech level of far and near speech, dBFS (spec silent; default -25)")
     ap.add_argument("--coupling-db", type=float, default=COUPLING_DB, help="grid echo active level re the far active level, dB (amendment 1: -6)")
+    ap.add_argument("--seed-offset", type=int, default=0, help="added to every per-instance seed (default 0)")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
     speakers = a.speakers.split(",")
@@ -461,8 +464,8 @@ def main():
     allspecs = specs + extra
     print(f"{len(specs)} grid streams, {len(extra)} extra streams, {len(libs)} libs, {a.jobs} jobs", flush=True)
 
-    set_globals(a.tail_db, a.erle_floor, a.level_db, a.coupling_db)
-    with ProcessPoolExecutor(a.jobs, initializer=set_globals, initargs=(a.tail_db, a.erle_floor, a.level_db, a.coupling_db)) as ex:
+    set_globals(a.tail_db, a.erle_floor, a.level_db, a.coupling_db, a.seed_offset)
+    with ProcessPoolExecutor(a.jobs, initializer=set_globals, initargs=(a.tail_db, a.erle_floor, a.level_db, a.coupling_db, a.seed_offset)) as ex:
         jobs1 = [(s, libs, work, a.refs, a.zip, speakers) for s in allspecs]
         lat_samples = {}
         for k, (tag, lats) in enumerate(ex.map(task_stage1, jobs1, chunksize=1)):

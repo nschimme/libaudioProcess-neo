@@ -42,10 +42,11 @@ RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000]}
 MODEL16, MODEL48 = "Run_1663915512_Stage_0.onnx", "Run_1668423760_Stage_0.onnx"
 SCEN = {"farend-singletalk": "st", "nearend-singletalk": "nst", "doubletalk": "dt"}
 SCEN_ORDER = ["farend-singletalk", "doubletalk", "nearend-singletalk"]
-GATED_MOS = {("H3", 16000): MODEL16, ("H4", 48000): MODEL48}         # AECMOS rows that are gated
+GATED_MOS = {("H3", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
+ABS_RATES = (32000, 48000)            # the oracle writes uninitialised memory there (section 4.6 item 15): candidate only, absolute figures
 MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
              ("H4", 16000): MODEL16, ("H4", 8000): MODEL16}
-GATED_ERLE = {("H3", 16000), ("H3", 8000), ("H4", 48000), ("H4", 32000)}
+GATED_ERLE = {("H3", 16000), ("H3", 8000)}
 MARGIN = -0.05
 _est, _sess = {}, {}
 
@@ -215,7 +216,7 @@ def job(args):
         model = MOS_MODEL[(row["set"], rate)]
         res["model"] = model
         lpb_m, mic_m = to_i16(rs(lpb, mr, fs)).astype(np.float64) / 32768, to_i16(rs(mic, mr, fs)).astype(np.float64) / 32768
-        for nm in "oc":
+        for nm in ("c" if rate in ABS_RATES else "oc"):
             y = run_lib(CFG["libs"][nm], rate, lpb_r, mic_r, f"{tag}_{nm}")
             if len(y) != n:
                 raise ValueError(f"output length {len(y)} != {n}")
@@ -336,6 +337,19 @@ def make_report(r, lat, info, noise_lines, meta):
             if not len(g):
                 continue
             mos_gated = (s, rate) in GATED_MOS
+            if rate in ABS_RATES:
+                P(f"\n## {s} at {rate} Hz  (candidate only, absolute figures, report-only; the oracle is not run at this rate)\n")
+                for sub in SCEN_ORDER:
+                    h = g[g.subset == sub]
+                    if not len(h):
+                        continue
+                    P(f"**{sub}**, n={len(h)}: echo-DMOS mean {h.echo_c.mean():.3f} median {h.echo_c.median():.3f}; other-DMOS mean {h.other_c.mean():.3f} median {h.other_c.median():.3f}"
+                      + (f"; ERLE median {h.erle_c.median():.2f} dB, mean {h.erle_c.mean():.2f} dB" if SCEN[sub] == "st" else ""))
+                st = g[g.subset == "farend-singletalk"]
+                if len(st):
+                    verdict.append(f"H-A3 ({s} {rate} Hz) ERLE: report-only, candidate median {st.erle_c.median():.2f} dB")
+                verdict.append(f"H-A3 ({s} {rate} Hz) AECMOS ({MOS_MODEL[(s, rate)].split('_Stage')[0]}): report-only, absolute (see section above)")
+                continue
             P(f"\n## {s} at {rate} Hz  (AECMOS {MOS_MODEL[(s, rate)].split('_Stage')[0]}: {'GATED' if mos_gated else 'report-only'}; ERLE: {'GATED' if (s, rate) in GATED_ERLE else 'report-only'})\n")
             lbs = {}
             for sub in SCEN_ORDER:
@@ -363,18 +377,16 @@ def make_report(r, lat, info, noise_lines, meta):
                         bad_ = h[(h["lag_" + nm] - k).abs() > 2]
                         P(f"  - {nmx} output-to-mic lag on near-end single talk: known {k}, counts {h['lag_' + nm].value_counts().to_dict()}, flagged (>2 from known): {len(bad_)}")
             inval = ""
-            if info and not info.get(("o", rate), {}).get("ok", True):
-                inval = f"  INVALID: the oracle does not process at {rate} Hz (probe output is not a repeatable copy of the input)"
             if mos_gated:
                 p1 = all(v >= MARGIN for v in lbs.values())
                 detail = ", ".join(f"{k[0]} {k[1]} lb {v:+.4f}" for k, v in lbs.items())
-                nm = "H-A1" if s == "H3" else "H-A3 (AECMOS part)"
+                nm = "H-A1"
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p1 else 'FAIL'}  [{detail}]{inval}")
             st = g[g.subset == "farend-singletalk"]
             if len(st):
                 mo, mc = float(st.erle_o.median()), float(st.erle_c.median())
                 p2 = mc >= mo - 3.0
-                nm = "H-A2" if s == "H3" else "H-A3 (ERLE part)"
+                nm = "H-A2" if s == "H3" else "H-A3 (16/8 kHz row vs oracle)"
                 gated = (s, rate) in GATED_ERLE
                 verdict.append(f"{nm} ({s} {rate} Hz): {'PASS' if p2 else 'FAIL'}  [median ERLE oracle {mo:.2f} dB, candidate {mc:.2f} dB, "
                                f"difference {mc - mo:+.2f} dB, bound -3]" + ("" if gated else "  (report-only)") + inval)
@@ -383,10 +395,8 @@ def make_report(r, lat, info, noise_lines, meta):
     P("\n## Verdicts\n")
     for v in verdict:
         P("- " + v)
-    gated = [v for v in verdict if "report-only" not in v and "INVALID" not in v]
-    invalid = [v for v in verdict if "INVALID" in v and "report-only" not in v]
-    P("\nGated, valid: " + ("ALL PASS" if all("PASS" in v for v in gated) else "FAIL") + f" ({sum('PASS' in v for v in gated)} of {len(gated)}); "
-      f"gated but INVALID (oracle does not process): {len(invalid)}")
+    gated = [v for v in verdict if "report-only" not in v]
+    P("\nGated: " + ("ALL PASS" if all("PASS" in v for v in gated) else "FAIL") + f" ({sum('PASS' in v for v in gated)} of {len(gated)})")
     return "\n".join(L)
 
 

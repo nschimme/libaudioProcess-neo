@@ -765,6 +765,9 @@ no-echo other pink 3.04 / 3.02, speech 3.12 / 3.17, music 3.12 / 3.09.
 Reading: passes everything except one harness double-talk ERLE cell (A4) and the H4 near-speech guard. On those H4 double-talk clips the oracle's
 linear filter does not cancel, so its output keeps both echo and near speech; ours removes the echo and loses near speech. Steps 8 and 9 found no
 signal feature that separates that near speech from residual echo, and every gain floor that keeps it fails A4 or the H3 echo gates.
+**Maintainer's decision (2026-12-04, after variant 2):** fix A4 in a further development step and score it as variant 3. If variant 3 fails
+only the H4 16 kHz near-speech guard of A13 (dt other lower bound ≥ -0.15), that failure is a named, accepted deviation, and variant 3 is scored once
+on H8 and H9. The deviation is stated with the held-out result; the guard stays in force on H8/H9 and its figure is reported there.
 
 ## 7. Known limits of the metrics
 ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is

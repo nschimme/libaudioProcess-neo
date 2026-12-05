@@ -2,7 +2,7 @@ name: gate-setup
 description: Toolchain (gcc-14 host and MIPS cross), Python venv from tools/gate/requirements.txt, and the baseline ref of the release gate (docs/quality_gate_proposal.md 3j)
 inputs:
   baseline:
-    description: Manual self-test only (workflow_dispatch input): baseline ref or sha overriding the rule below; empty = normal rule
+    description: "Manual self-test only (workflow_dispatch input): baseline ref or sha overriding the rule below; empty = normal rule"
     required: false
     default: ""
 outputs:

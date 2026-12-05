@@ -1,0 +1,16 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+# Python environment of the release gate (python 3.13).  Pinned to the versions that produced the recorded numbers of
+# docs/quality_gate_proposal.md: AEC harness, A14 and the H3/H4 scorer (numpy 2.2.4 ... librosa 1.0.1); NS scorer additions below.
+numpy==2.2.4
+scipy==1.18.1
+pandas==3.1.2
+soundfile==0.14.0
+onnxruntime==1.32.0
+librosa==1.0.1
+zimtohrli==0.2.1.post1
+# NS scorer (scripts/score_holdout.py): B11 ViSQOL, PESQ report-only
+visqol-python[lattice]==3.8.0
+ai-edge-litert==2.4.1   # the lattice runtime: without it ViSQOL falls back to a polynomial mapping and over-predicts by 1-2 MOS points
+pesq==0.0.4
+# AECMOS (models/aecmos.py imports torch for its feature code): CPU wheel
+torch==2.15.0+cpu

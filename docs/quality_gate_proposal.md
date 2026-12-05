@@ -1,0 +1,1038 @@
+# Release gate: quality, footprint, performance (wired into CI from 2026-12-04, §3j)
+
+Status: draft. No candidate is scored with this rule until it is approved. The thresholds were chosen after the
+current results were known, so they are justified from the project goal (match or improve on the original, no
+catastrophic rows) and not tuned to the current build. Where the current build misses a criterion it is stated in §6.
+
+## 1. Metric
+- **Gating metric: Zimtohrli, full length, delay-compensated.** The project has decided to trust Zimtohrli.
+  Two defects in the current CI script (`compute_mos`) must be fixed first, because they bias any comparison:
+  1. **Truncation:** it cuts the clip to 3.5 s.
+  2. **No delay compensation:** Zimtohrli does no alignment. A clean clip delayed by 96 samples drops from 4.96 to 4.34,
+     and 160 samples scores higher than 96. The oracle and the candidate both delay audio by a known amount (96 samples at
+     16 kHz, 48 at 8 kHz), so each output is advanced by that known delay before scoring. The cross-correlation lag is logged
+     as a check, and any file whose measured lag disagrees by more than 2 samples is flagged.
+- **ViSQOL is report-only.** It aligns internally. The two metrics disagree in places (for example on car noise) and neither is
+  validated on suppressed audio; the draft therefore reports both and never computes a delta across them.
+- `tests/process_wav.c` hardcodes policy 2 for the NS; it gets a policy argument so the gate can score the shipping default.
+
+## 2. What is scored
+- **Reference oracle:** commit `475278e`, the build Thingino ships (WebRTC NS, AGC and AEC), built by CI and kept as `oracle` for all
+  three axes. A host build needs a stub defining `WebRtc_GetCPUInfo` as a function-pointer variable plus empty `aec_rdft_init_sse2` and
+  `WebRtcAec_InitAec_SSE2`. Deltas are against the oracle, never against `main` or `github.base_ref` (what CI uses today); once `main`
+  contains this work it stops being WebRTC and the comparison to the original would vanish. (The NS of `1f0a840`, used for the NS
+  results so far, equals `475278e`'s to float rounding, rel. RMS about 2e-7, so those results stand.)
+- **Policies:** policy 1 is primary (the default when NS is enabled); policy 2 is reported alongside.
+- **Rates:** 16 kHz and 8 kHz. At 8 kHz clips are resampled, processed, and (for ViSQOL) output and a band-limited reference
+  upsampled to 16 kHz. 32/48 kHz is out of scope until real wideband captures exist (the TCD clips carry almost nothing above 8 kHz).
+- **Clips:** every noise type (babble, car, office, road) at all gains, split by speaker. Default set: the development half
+  (speakers FA, MK) plus the 8 current gate clips. The test half (FG, ML) runs only behind an explicit flag, once per release
+  candidate, and is never used to choose a constant.
+- **Chain rows:** the shipping chain HPF -> NS policy 1 -> AGC (target 10 dBFS, compression 0) at 16 and 8 kHz, through both libraries,
+  scored with the same delay compensation (the chain's known delay is the NS delay; AGC and HPF add none).
+- **Other conditions:** clean-speech transparency (each `R_` reference through the NS); competing-speaker clips (the dataset's
+  SNRs are the strings 10, 20, 30 and 40, not 0, 6 and 12, which is why the current battery selects none); echo clips scored at the
+  NS stage and through the chain (no AEC runs in these rows, so they are not labelled AEC).
+
+## 2a. Development set for the quality rule (amended 2026-12-03, after the first interval scoring of §6; rule unchanged)
+The TCD development half (7-9 files per noise type) is too small for the B1 interval, so B1 and B2 are judged on a larger development
+set; the thresholds of §3 are not changed. **D1:** the VoiceBank+DEMAND *training* set (Edinburgh DataShare 10283/2791,
+`noisy_trainset_28spk_wav.zip` + `clean_trainset_28spk_wav.zip`, 48 kHz, CC BY 4.0). Its speakers and its ten noise conditions are
+disjoint from the test set H5 (§3e), which stays sealed. A fixed subset is scored: 40 clips per noise condition, drawn with numpy
+`default_rng(20261203)` stratified over the four SNRs (10 per SNR where available), 400 clips in all; the list is written to the
+repository before the first scoring. B1 groups by noise condition; B2 and B3 apply over the subset. Rates: 16 and 8 kHz gated;
+32 and 48 kHz report-only on D1 (they are gated on H5). D1 may be used to choose constants, so it is development data, not evidence
+of improvement. The TCD development half stays as a second report; B3 still applies to it.
+
+## 3. Blocking rule (all must hold)
+| # | Criterion |
+|---|---|
+| B1 | Per noise type: the lower bound of the paired bootstrap 95% interval of the mean Zimtohrli delta vs the oracle ≥ −0.05 at policy 1, at 16 kHz and at 8 kHz (10 000 resamples over files, fixed seed) |
+| B2 | Overall mean delta ≥ 0 at policy 1 at both rates. An "improved" claim additionally needs the overall interval's lower bound > 0 on data not used to choose the build; otherwise the result is reported as "equivalent" |
+| B3 | No single file below −0.30. **Amended 2026-12-03** (approved by the maintainer after G3's held-out scoring, before any later build was scored; applies from the next candidate on, never retroactively to G3): at most 0.5 % of the files of a set (rounded down; with fewer than 200 files, none) below −0.30, and no file below −0.50. Reason: a one-file rule tightens as the set grows (D1 400 files, H5 824), and Zimtohrli is unstable where the clean reference is digital silence (§7) |
+| B12 | Silence-cliff list (added 2026-12-03, report-only): for every file below −0.30, the report states whether a ±1.5 dB level change of the oracle output in the first or last 0.25 s (10 ms tapered edges) moves the oracle's own score by more than 0.1. Flagged files still count toward B3; the flag explains, it does not excuse |
+| B4 | Clean-speech transparency: mean delta vs the oracle ≥ −0.05 |
+| B5 | Noise-reduction floor: per type, pause-frame attenuation no more than 3 dB below the oracle's, so a pass-through cannot pass |
+| B6 | NS delay no greater than the oracle's (96 samples at 16 kHz, 48 at 8 kHz), measured by cross-correlation |
+| B7 | The unit tests pass (host, and under `-cpu XBurstR2`, §3c); the NS speed criterion moved to P2 |
+| B8 | The ABI symbol check passes (19 names) |
+| B9 | Competing-speaker clips: per-SNR mean delta ≥ −0.05 (not yet measured for the current build) |
+| B10 | Chain rows (§2): B1 and B3 applied to the chain at both rates |
+| B11 | ViSQOL agreement (added 2026-12-03, before any round-2 build was scored): on the set where B1 is judged (D1, §2a), the overall ViSQOL delta vs the oracle (speech mode, 16 kHz; 8 kHz outputs upsampled with a band-limited reference) has a paired bootstrap 95% lower bound ≥ −0.05 at 16 and 8 kHz, policy 1. Reason: no public human-rated data validates Zimtohrli or ViSQOL for choosing between noise suppressors (TMHINT-QI: paired accuracy 0.49 and 0.41, near chance), so a build must hold on both metrics the project trusts. PESQ and DNSMOS stay report-only |
+
+## 3a. Footprint rule (all must hold; both libraries built for MIPS with their own Makefile, same toolchain, stripped)
+| # | Criterion |
+|---|---|
+| F1 | Static RAM: `.data` + `.bss` of the candidate ≤ the oracle's |
+| F2 | Per-instance heap of each module at 8 and 16 kHz (bytes live after `create` + `set_config`, and the peak during 1000 process calls), counted by a malloc interposer: candidate ≤ oracle for NS, AGC and AEC |
+| F3 | Peak stack of each `*_process` call (painted-stack high-water mark under QEMU): candidate ≤ oracle |
+| F4 | Code: `.text` of the candidate ≤ the oracle's. The §1 target (≤ 50 %) is reported against, not gated |
+RAM (F1-F3) matters more than flash on these cameras. CI today only prints the file size (`make size`); nothing is compared.
+
+## 3b. Performance rule
+Wall-clock time under QEMU does not transfer to the camera: the Thingino QEMU (`gtxaspec/qemu`, branch `ingenic-txx`) documents that
+it runs FPU code 2-5x slower and integer code 1.5-3x faster than XBurst silicon, which biases a float candidate against a
+fixed-point oracle. The gated quantity is therefore an **estimated cycle count**, fixed here before any scoring:
+- **Emulator:** the fork's linux-user `qemu-mipsel` (commit `9654eb8`, `--target-list=mipsel-linux-user --enable-plugins`), `-cpu XBurstR2`,
+  with the stock `libhowvec.so` plugin. howvec has no MIPS classes; it prints a hit count per opcode, which is deterministic (two runs
+  byte-identical). `libips` cannot be used: it is a rate cap and aborts in linux-user mode.
+- **Classes and weights (cycles per instruction):** FP = major opcode 0x11 (COP1) or 0x13 (COP1X), weight 1/0.27 = 3.70; everything
+  else (integer, branches, loads and stores including `lwc1`/`swc1`), weight 1/0.74 = 1.35. Source: the only silicon IPC figures the
+  fork publishes (`contrib/ingenic/README.md` "Timing", XBurst1 T21/T31): "dependent floating point" 0.27 and "typical integer code"
+  0.74. The FP weight is the worst case the table offers, so it is biased against a float candidate and in favour of the fixed-point
+  oracle; a pass is therefore conservative. The XBurst2 (T41) weights 1/0.66 and 1/0.71 are reported alongside, not gated.
+- **Per frame:** a driver runs one module at its shipping configuration for N = 1000 frames of 10 ms and for N = 0 (setup only);
+  estimated cycles per frame = (C(1000) − C(0)) / 1000. Same driver, input and N for both libraries.
+| # | Criterion |
+|---|---|
+| P1 | Estimated cycles per frame, candidate ≤ oracle for every module at its shipping configuration (NS policy 1, AGC 10/0, AEC, HPF), at 16 and 8 kHz |
+| P2 | Retired 2026-12-03 by the maintainer ("no slower is fine"): NS is held to P1 (oracle / candidate ≥ 1.0) like every module. The former target (≥ 2.0) is reported, not gated. Reason: the feasibility spike (§6) showed that a neural gain estimator, the main route to a large quality gain, fits within P1 but not within 2.0 |
+| P3 | Instruction counts reproduce exactly across two runs (otherwise the measurement is void) |
+Report-only: raw instruction counts, QEMU MS/s (the current CI number), the absolute AEC budget of §4.3 (0.15 MS/s). Authoritative
+number, once per release candidate: an on-device run on a T31 or T23 (`clock_gettime` over 10 s of 10 ms frames), recorded next to the
+estimate so the weighting's error is known. The fork builds in about 35 s; the unit tests pass under `-cpu XBurstR2` (16 test functions; the suite's banner says 11, a
+cosmetic defect).
+
+**Deviation recorded at first scoring.** Stock `libhowvec.so` reports only the top 50 opcodes (the limit is hard-coded, no plugin
+argument) and its report loop also drops the last entry, so it covers a small part of the roughly 10,900 distinct opcodes a run
+executes. A copy with the limit raised and the loop fixed (two lines) was used for every number in §8b. Its total matched `libinsn`
+to within about 5e-7 (oracle +680, candidate +685 of about 1e9 on AEC 16 kHz, N = 1000). Weights and thresholds are unchanged.
+
+## 3c. Numerics on the camera's FPU
+XBurstR2 flushes denormal inputs to zero and runs FR=0; the x86 host does neither. The unit tests and the quality battery's
+processing step are run once per release candidate under `qemu-mipsel -cpu XBurstR2`, and the largest output difference against the
+host run is reported. A unit-test failure there blocks.
+
+## 3d. Combined decision
+A build passes only if the quality rule (§3, and §3e when it is run), the footprint rule (§3a) and the performance rule (§3b) all hold against the same
+oracle. Each axis is reported separately; no axis offsets another.
+
+## 3e. Public held-out sets (written 2026-12-03, before any of these files was downloaded or scored)
+None of these sets has been used by this project, so all are sealed. They are scored only in the `holdout` CI job, which runs on
+manual dispatch (`workflow_dispatch`, input `score_holdout`), once per release candidate; constants are never chosen on them. Processing
+runs on host builds of both libraries (§3c covers MIPS numerics). Data is downloaded by URL, checked against a SHA-256 pinned in the
+repository, stored as lossless FLAC (mono, 16-bit, native rate; the pinned content hash is taken over the decoded samples, so the
+encoder version cannot change it) and cached by GitHub Actions (rates are converted at scoring time); no audio is committed to the repository.
+
+| Set | Source | Size | Use |
+|---|---|---|---|
+| H1 | DNS Challenge 2020/2021 dev test set (`dns3public` `datasets.dev_testset.tar.bz2`, CC BY 4.0) | 167 MB | NS, 448 real recordings, no references |
+| H2 | DNS Challenge V2+V3 combined blind set (`V2_V3_Challenge_Combined_Blindset.zip`, CC BY 4.0) | 778 MB | NS, blind noisy clips, no references |
+| H5 | VoiceBank+DEMAND test set (Edinburgh DataShare 10283/2791, `noisy_testset_wav.zip` + `clean_testset_wav.zip`, 48 kHz, CC BY 4.0) | 318 MB | NS at all four rates, noisy clips with clean references |
+| H3 | AEC Challenge Interspeech 2021 blind set (`blind_test_set_interspeech2021.zip`, 16 kHz, real devices) | 894 MB | AEC: far-end single talk, near-end single talk, double talk |
+| H4 | AEC Challenge ICASSP 2022 blind set (`blind_test_set_icassp2022.zip`, 48 kHz) | 2.8 GB | AEC at 32 and 48 kHz |
+
+Metrics: Zimtohrli as in §1 where a clean reference exists (H5); DNSMOS P.835 (`sig_bak_ovr.onnx`, onnxruntime, 16 kHz) for SIG, BAK
+and OVRL where it does not (H1, H2); AECMOS (`AECMOS_local`, scored portion as its README defines) for echo and other degradation,
+with the 16 kHz model on H3 and the fullband model (`Run_1668423760_Stage_0.onnx`, 48 kHz) on H4, and ERLE on the scored portion of far-end single talk. Every delta is candidate − oracle per file, at NS
+policy 1, with the paired bootstrap 95% interval of §3 B1.
+
+| # | Criterion |
+|---|---|
+| H-N1 | H5 at 48, 32, 16 and 8 kHz (resampled from 48): B1 and B3 of §3 on Zimtohrli, grouped by the test set's SNR (2.5, 7.5, 12.5, 17.5 dB) in place of noise type |
+| H-N2 | H2 per subset (V2, V3, emotional, mouse-click) and H1 as one group, 16 kHz: lower bound of the OVRL delta ≥ −0.05 and of the SIG delta ≥ −0.05 (speech kept) |
+| H-N3 | "Improved" claim for NS at a rate: overall lower bound > 0 on H5 Zimtohrli at that rate, and (16 kHz) on H1+H2 OVRL |
+| H-A1 | H3: per scenario, lower bound of the AECMOS echo-DMOS delta ≥ −0.05 (far-end single talk, double talk) and of the other-DMOS delta ≥ −0.05 (near-end single talk, double talk) |
+| H-A2 | H3, far-end single talk: median ERLE no more than 3 dB below the oracle's |
+| H-A3 | H4 at 48 kHz: H-A1 with the fullband AECMOS model, and H-A2 on ERLE. At 32 kHz: H-A2 on ERLE; AECMOS report-only (output resampled to 48 kHz) |
+H3 and H4 are not scored until the AEC development rule (§3h, which replaces the §4.9 rule of the architecture doc for that purpose) passes or its deviations are accepted, as for the TCD
+test half. Rates: every set is scored at each library rate it can support (8, 16, 32, 48 kHz): a 16 kHz set at 8 and 16 kHz, a 48 kHz set at all
+four. Input is resampled to the rate, processed, and scored at that rate by Zimtohrli and ERLE; DNSMOS and AECMOS expect 16 kHz, so
+their rows at other rates (output resampled to 16 kHz) are report-only. At 32 and 48 kHz the vendor `libimp` passes consecutive
+160-sample slices of full-rate audio as one band (§2.1 of the architecture doc), and the driver must feed the library the same way;
+the oracle has the same limit, so these rows measure whether the candidate improves on it. Until now no 32/48 kHz quality has been
+measured (the TCD clips carry almost nothing above 8 kHz).
+Amended 2026-12-03, before any scoring: the DNS dev test set turned out to hold only real recordings (no clean references, no SNR), so
+the referenced role moved to H5 and the fullband DNS dev set (the same clips at 48 kHz) was dropped. VoiceBank+DEMAND's noises come
+from DEMAND; this project never tuned on DEMAND, so the set is unused here. Licence note: the DNS data keeps its sources' terms (DEMAND is CC BY-SA 3.0); the project only downloads it in CI and redistributes
+nothing.
+
+**Amendment (2026-12-03, before any H3 or H4 audio was processed by either library): H-A3 at 32 and 48 kHz.** The oracle does not process audio at
+32 or 48 kHz: it writes uninitialised memory into the output (architecture doc §4.6 item 15). This was found on the scorer's synthetic validation
+probe, not on held-out data. A criterion relative to that output is void, so at 48 and 32 kHz H-A3's oracle-relative clauses are replaced by report-only
+absolute figures for the candidate: fullband AECMOS echo and other DMOS per scenario at 48 kHz, and median far-end single-talk ERLE at 48 and
+32 kHz. The candidate's 16 kHz rows of H4 (resampled) are scored against the oracle as H-A1/H-A2 report-only rows. H-A1 and H-A2 on H3 at 16 and 8 kHz
+are unchanged. They include the known effect of amendment 2 item 5 of §3h (the oracle mutes background noise), which is not adjusted for.
+Scorer: `scripts/score_holdout_aec.py`, validated on synthetic FA/MK pairs before any sealed audio was processed. The oracle against itself gives zero deltas at 16 and 8 kHz, the candidate against itself
+gives zero at all rates, two runs give byte-identical results, and an unprocessed microphone scores far lower echo DMOS than either library.
+
+**Spent sets (added 2026-12-03, after the scoring of section 9):** H1, H2 and H5 are SPENT for release candidate G3 (`5f54018`): each was scored once, results in section 9. They stay SEALED against changing any constant: a later candidate that was tuned after reading section 9 can no longer use them as independent evidence. H3 and H4 are still sealed and unprocessed.
+
+## 3f. Round 3 development rule (NS noise estimator; written 2026-12-03 before any round-3 build exists)
+Round 3 replaces the noise tracker of G3 (`5f54018`) with a speech-presence-probability-based noise estimator (Gerkmann and Hendriks 2012, "unbiased MMSE-based
+noise power estimation with low complexity and low tracking delay") or a close variant. Diagnosis (scratchpad weak/REPORT.md): with the true noise power injected,
+G3 gains about +0.09 on D1; the present tracker sits 8-13 dB low under fluctuating noise and lets noise peaks through as speech.
+Development data: D1 (§2a), the TCD development half, and D2, 80 VoiceBank training clips mixed with MS-SNSD Freesound noise (eight non-stationary
+domestic classes, 2.5-17.5 dB, made during the diagnosis; seed and hashes in the diagnosis report). A round-3 build passes when all hold, at policy 1, 16 and 8 kHz:
+| # | Criterion |
+|---|---|
+| R1 | B1-B11 of §3 (with amended B3) on D1 vs the oracle |
+| R2 | D2: overall mean Zimtohrli delta vs the oracle ≥ 0 and its lower bound ≥ −0.05 |
+| R3 | Overall mean Zimtohrli delta vs G3 ≥ 0 on D1 and on D2 (a replacement for v1 must not be worse than v1) |
+| R4 | The LF tracker-bias unit-test guard passes strictly (`NS_GUARD_STRICT=1`); every other unit test passes |
+| R5 | §3a footprint and §3b P1 still pass vs the oracle (howvec cycles under `-cpu XBurstR2`) |
+Budget: at most 10 build variants scored on development data, each one counted and listed in §6. Choice: of the variants that pass, the highest D1 16 kHz overall
+delta vs the oracle. If none passes, G3 stays v1 and round 3 is reported as negative. DNSMOS BAK on D2 is reported (the target weakness), not gated.
+
+## 3g. Fresh held-out sets for round 3 (rules written 2026-12-03, before the sets are chosen, downloaded or scored)
+H1, H2 and H5 are spent for NS (§9). Two new sets are sealed before round-3 work starts, and the chosen round-3 build is scored on them once, against the oracle and against G3:
+- **H6** (referenced): a public set with clean references, noise not from DEMAND, speakers not from VCTK/VoiceBank, at least 500 clips, 48 kHz preferred (else 16 kHz),
+  licence allowing evaluation. Grouped by its own SNR bins (four bins if it gives none).
+- **H7** (real recordings, no references): a public DNS Challenge blind set not used as H1 or H2 (e.g. ICASSP 2022), scored by DNSMOS P.835.
+| # | Criterion |
+|---|---|
+| H-N4 | H6, Zimtohrli, at every rate the set supports: B1 per SNR bin and amended B3, vs the oracle |
+| H-N5 | H7 per subset, 16 kHz: lower bounds of the OVRL and SIG deltas vs the oracle ≥ −0.05 |
+| H-N6 | Replaces v1 only if, in addition, the overall mean delta vs G3 is ≥ 0 on H6 (Zimtohrli, 16 kHz) and on H7 (OVRL) |
+| H-N7 | "Improved" vs the oracle at a rate: H6 overall lower bound > 0 and, at 16 kHz, H7 pooled OVRL lower bound > 0 |
+
+**Sets chosen (2026-12-03, before any audio of either was scored, listened to or measured; only headers, durations and a full-scale-sample count were read):**
+- **H7 sealed.** DNS Challenge ICASSP 2022 (DNS4) blind test set, `https://dns4public.blob.core.windows.net/dns4archive/blind_testset_bothtracks.zip` (1.66 GB, SHA-256 `317b348f...a16f`, pinned in `scripts/holdout_manifest.json`), published in the challenge repository (branch `v4dnschallenge_ICASSP2022`, README "BLIND testset"); the repository's data is under CC BY 4.0 (`LICENSE`), which allows evaluation. 859 real crowd-sourced recordings (`testclips/`), 10.0 s each, 48 kHz, mono, no references; the 179 `enrollment_speech/` clips (personalised-DNS enrolment, not test material) are skipped. Groups (index.csv `subset`): `mobile` 638 and `desktop` 221 (121 of the desktop clips and some mobile ones are `Neighbor` channel recordings, `channel` column). Not H1 or H2: those are the DNS3 dev test set and the V2+V3 blind set; no clip file name occurs in either (0 of 859 shared). 86 of the 859 clips contain a full-scale sample (recorded clipping, left as is).
+- **H6 sealed as a self-mix (maintainer choice, recipe above).** EARS-WHAM v2 itself needs a 73.1 GB noise archive (`high_res_wham.zip`), so H6 is built by `scripts/make_h6.py` (seed 20261205) from EARS test speakers p102-p107 (`github.com/facebookresearch/ears_dataset` release `dataset`, six zips, 4.02 GB, CC BY-NC 4.0, 48 kHz, clean anechoic references) and ESC-50 (`karoldvl/ESC-50` at commit `33c8ce9e`, 646 MB, CC BY-NC 3.0, 44.1 kHz resampled by polyphase 160/147). Both sources are pinned by URL, SHA-256 and size in the manifest, as are the script (`script_sha256`) and the processed set (`processed_sha256`; `fetch_holdout.py` rebuilds H6 and `--check` validates it; a second rebuild gave the same hash). 600 pairs, 48 kHz mono, 5.6-9.9 s, 100 per speaker, 150 per SNR bin (0-5, 5-10, 10-15, 15-20 dB). Achieved SNR (measured on the stored 16-bit pairs, speech level as defined) differs from the drawn target by at most 0.006 dB (mean absolute 0.0002 dB); 1 mix needed peak scaling; 529 of the 2000 ESC-50 clips fail the 4.5 s rule (1471 eligible; one class has fewer than two eligible clips and is never drawn, so 49 classes are used). Criteria: noise is ESC-50, not DEMAND; speakers are EARS, not VCTK; 600 at least 500; 48 kHz; the licence allows non-commercial evaluation. Details the recipe left open, read simply: speech files 4-10 s are used whole (not only 8-10 s), cut to 9.9 s if longer, because two joined 5 s noise clips with a 100 ms crossfade are 9.9 s; the 4.5 s rule uses 10 ms frames whose RMS is at least 60 dB below the clip's peak sample; the SNR bin of clip k is k mod 4 (25 per bin per speaker); a speech window whose level is exactly zero is redrawn; "read and free-form" keeps the `rainbow`, `emo`, `sentences` and `freeform` files and drops file names starting `nonverbal`, `interjection`, `vegetative` or `melodic` or containing `whisper`; a class is drawn only among those with at least two eligible clips.
+
+**H6 recipe (maintainer choice 2026-12-03, "self-mix"; written before any EARS or ESC-50 file was downloaded or mixed).** EARS-WHAM v2 needs a 73 GB noise download, so
+H6 is mixed from two public sources not used anywhere else in this project. Speech: EARS (Richter et al. 2024, CC BY-NC 4.0, 48 kHz) test speakers p102-p107;
+read and free-form speech only (no non-verbal, whisper or singing files, decided from file names alone). Noise: ESC-50 (Piczak 2015, CC BY-NC 3.0, 44.1 kHz resampled
+to 48 kHz), all 50 classes; a noise clip is eligible only if at least 4.5 of its 5 s lie within 60 dB of its peak level (ESC-50 pads with digital silence).
+600 clips, 100 per speaker, numpy default_rng(20261205) for every choice: an 8 s speech window from a random eligible file (the whole file if 8-10 s long; files
+under 4 s skipped), a noise class drawn uniformly, then two eligible clips of that class joined with a 100 ms raised-cosine crossfade and cut to length. SNR
+drawn uniformly within four bins of 150 clips each, 0-5, 5-10, 10-15 and 15-20 dB, speech level taken over 10 ms frames within 40 dB of the clip's loudest
+frame, noise level as RMS. If the mix peaks above 0.99, mix and clean reference are scaled by the same factor. No padding, no reverberation. Stored as 48 kHz
+mono FLAC pairs with index.csv (speaker, source file, window, noise class and clips, SNR, bin); the mixing script and its hashes are committed with the manifest.
+H-N4 groups by these four bins.
+
+## 3h. AEC development rule (written 2026-12-03, before any build of this round is scored, and before the harness is rebuilt)
+Goal of the round: close the steady-ERLE gap to the oracle `475278e` (architecture doc §4.9: 6 to 18 dB below it at 16 kHz,
+up to 36 dB at 8 kHz) with the fixes §4.9 names: a residual-echo estimate that drives the suppressor, a variable step size
+(or a shadow filter), and a divergence guard. The baseline is HEAD `fd1d2bf` (`src/aec.c` as of `561639e`). This rule replaces
+the R1-R7 rule of §4.9 for this round. It keeps that rule's thresholds and adds a numeric bound to R6, the divergence checks and the
+footprint and performance clauses.
+
+**Data (development only).** (1) The synthetic far/near harness, built from the clean TCD-VoIP references of the development
+speakers FA and MK only. (2) The TCD development half itself only as that speech source; TCD-VoIP has no far-end reference, so
+none of its degraded clips can score an AEC. Nothing else is used to choose a constant. **Sealed until this rule passes, or the
+maintainer accepts its deviations:** the TCD test speakers FG and ML (the AEC test half, unspent), H3 and H4 (§3e).
+
+**Harness (specification; the November scratch harness is lost and is rebuilt to this text).** Committed as `scripts/aec_harness.py`
+and `scripts/aec_driver.c` before variant 1 is scored. Its SHA-256 and the commit are entered here at that point. A later harness change
+is a dated amendment, and every variant already scored, plus the oracle, is re-scored under it.
+- Driver: `dlopen` of each library (host builds by commit, `scripts/build_host_libs.sh`), `audio_process_aec_create(rate, NULL)`
+  (no profile), two 10 ms frames per `aec_process` call (raptor's 20 ms capture), output written in place into `near`.
+- Stream per instance, one far speaker and one near speaker, the two different (FA far / MK near and MK far / FA near): segment A far
+  only 8 s, B double talk 6 s, C far only 5 s, D near only 4 s, E far only 6 s with a changed echo path. Speech is a concatenation of
+  the speaker's clean TCD sentences, resampled from 48 kHz with `resample_poly`.
+- Echo path: the far signal goes through a loudspeaker soft clip `y = c * tanh(x / c)` with c = 12 x the far-signal RMS, then an
+  impulse response with a pure delay d and an exponentially decaying noise tail (RT60 150 ms, seeded). Segment E uses a fresh tail
+  draw with the same d, plus a 20 % change in d (rounded to whole samples). The echo is scaled to 0 dB or +6 dB against the near
+  speech (active-speech level, 10 ms frames within 40 dB of the loudest). White microphone noise is added at -65 dBFS.
+- Grid: 16 kHz with d = 20, 60, 100 ms; 8 kHz with d = 20, 60, 100, 180 ms; echo 0 and +6 dB; 8 instances per cell (2 pairings x
+  4 seeds; seeds fixed in the script; sentence order drawn by numpy `default_rng(20261203 + instance)`). 14 cells, 112 streams per
+  library.
+- Extra streams: (i) path change 100 -> 40 ms and 20 -> 100 ms at 16 kHz in segment E (4 instances each); (ii) divergence
+  stimuli at 16 kHz with d = 20, 60, 100 ms and at 8 kHz with d = 100 ms. One is a harmonic far end (voiced-speech-like harmonics of a
+  moving pitch, gated on and off, pure delayed echo, no noise); the other is a stationary 500 Hz tone through the same path; (iii) a
+  far end that is silent throughout.
+- Latency: each build's output latency is measured by cross-correlation on segment D (near only) and the output is advanced by
+  it before any measure. It is reported per build. A build whose latency exceeds the baseline's (160 samples at 16 kHz, 80 at 8 kHz)
+  fails A9.
+
+**Measures.** ERLE(window) = 10 log10(sum mic^2 / sum out^2) over the window, mic = echo + noise (the AEC Challenge definition).
+Steady ERLE = segment A seconds 4-8. Convergence time = the earliest t in A after which every 250 ms window up to the end of A has
+ERLE >= 15 dB. If there is none, the time is "never". Reconvergence time = the same in E, measured from the path change. Double-talk
+quality = Zimtohrli (§1, full length of segment B, 48 kHz resampled, latency-advanced) of the output against the clean near speech
+of B. Near-speech gain in double talk = the level of the output's near component against the input's near component in B. It is
+measured with a second run of the same stream in which only the echo of B is replaced by zeros (segment A is identical and the
+libraries are deterministic, so the state at the start of B is the same). The second run
+does not count as a variant.
+Per-cell statistic = median over the 8 instances. Zimtohrli deltas use the paired bootstrap of §3 B1 (10 000 resamples over
+instances, seed 20261203), pooled per rate and echo level (24 instances at 16 kHz, 32 at 8 kHz).
+
+| # | Criterion (all must hold, at 16 and 8 kHz) |
+|---|---|
+| A1 | Steady ERLE: per cell, candidate median >= oracle median - 3 dB, and >= 25 dB wherever the oracle's median is >= 25 dB |
+| A2 | Convergence: per cell, candidate median convergence time <= oracle median + 0.1 s ("never" fails). The absolute 500 ms of §4.2 is report-only here, because the oracle itself misses it on this harness (0.9-1.3 s) |
+| A3 | Double talk: per rate and echo level, the lower bound of the mean Zimtohrli delta vs the oracle >= -0.05. Per cell, the candidate's median near-speech gain >= the oracle's - 1.0 dB (the candidate may attenuate the near speaker less, not more) |
+| A4 | Recovery after double talk: per cell, the median ERLE over segment C (all 5 s) >= oracle median - 3 dB |
+| A5 | Transparency: segment D, per cell, median level change of the output against the mic within ±0.5 dB, and the mean Zimtohrli delta vs the oracle >= -0.05. With a far end silent throughout, the output equals the input to within 0.1 dB |
+| A6 | Path change: per cell, median reconvergence time <= 1.0 s, and median ERLE over seconds 3-6 of E >= oracle median - 3 dB. The extra path-change streams (100 -> 40, 20 -> 100 ms) are report-only |
+| A7 | Delay reach: no cell where the oracle's steady median is >= 15 dB and the candidate's is below 15 dB |
+| A8 | Divergence: on every divergence stimulus, no 500 ms window has output energy more than 1 dB above the mic, and steady ERLE >= 20 dB on the harmonic far end. A unit test that encodes this check (harmonic far end, 16 kHz, 60 ms) is added and must fail on at least one deliberately unguarded build (step 0.8, round robin) |
+| A9 | Latency no greater than the baseline's. All unit tests pass (host, ASan+UBSan, `qemu-mipsel -cpu XBurstR2`), including `test_aec_delay_paths` unchanged. The ABI check passes. The defect sweep passes: call sizes of 1, 2 and 4 frames give the same output, digital silence, a full-scale far end and full-scale near end (no wrap, no NaN), create/free cycles, 8 and 16 kHz. Any bug found goes in architecture doc §4.6 |
+| A10 | §3a F1-F3 for the AEC (heap after create, peak heap, process stack) and §3b P1 for the AEC (howvec cycles per frame under `-cpu XBurstR2`, 16 and 8 kHz): candidate <= oracle. QEMU MS/s and the §4.2 0.15 MS/s budget are report-only |
+
+Report-only: ERLE over segment B with the echo-only shadow run (echo leak in double talk); the absolute §4.2 numbers; AECMOS
+(`AECMOS_local`, 16 kHz model) on segments A, B and D of the 16 kHz streams, for the baseline and for the chosen build at least, so a
+surprise at H-A1 is visible early. AECMOS never decides a build.
+
+**Budget and choice.** At most 12 variants are scored on the full grid, each counted and listed in §6 (an "AEC round" table, one row
+per variant: commit or patch hash, per-cell ERLE delta, A1-A10 verdicts). Exploratory runs on single instances during development
+are allowed and are logged in the round ledger, not counted. The baseline (HEAD) is scored first under the rebuilt harness as
+row 0 and is not counted. Before variant 1, the harness is validated. The oracle against itself must give zero deltas and pass every
+criterion. The baseline's steady-ERLE medians must reproduce the "after" table of §4.9 to within 3 dB per cell; a larger difference is
+explained and recorded before going on. Choice: among variants that pass A1-A10, the one with the highest minimum, over the 16 kHz
+cells, of the steady-ERLE delta vs the oracle; ties go to fewer cycles. If none passes, the round is reported as negative with the
+failing criteria, `src/aec.c` keeps its best passing state or the baseline, and the sealed sets stay sealed unless the maintainer
+accepts named deviations.
+
+**Amendment 1 (2026-12-03, after the harness self-check and row 0, before any variant is scored).** Row 0 under the first build of the
+harness missed the §4.9 reproduction check by 6-14 dB in every row (candidate lower; oracle 4-15 dB higher). Two causes are gaps in
+the text above, not in the libraries, and are fixed here. Every variant is scored under the amended harness only.
+1. *Levels.* The text gave the echo level against the near speech but no far level, so the echo-to-far coupling was free (the first
+   build used far -25 dBFS, echo 0 and +6 dB against a near level of -31 dBFS, i.e. coupling -6 and 0 dB). The §4.9 rule fixed the
+   coupling at -6 dB, and that is restored: far active level -25 dBFS, echo = far through the path at -6 dB coupling (active level
+   of the echo 6 dB below the far's), near speech scaled to 0 or 6 dB below the echo. Echo tail energy -10 dB relative to the direct
+   tap (unstated before; the first build's choice is kept).
+2. *Coupling cells (added, gated).* A camera's loudspeaker can couple to its microphone at or above unity gain. With coupling 0 dB the
+   baseline already falls to 4-15 dB steady ERLE, while the oracle holds 52-61. Four cells are added and gated under A1, A4 and A7:
+   d = 60 ms, echo +6 dB against the near speech, coupling 0 and +6 dB, at 16 and 8 kHz, 8 instances each. They count as grid cells
+   for every criterion except A3. Cause on the baseline, from the code: the double-talk detector treats "smoothed near power > 2 x far
+   power" as double talk, so an echo path with gain above about +3 dB freezes adaptation (architecture doc §4.6).
+3. *ERLE floor.* The oracle writes exact digital zeros once it has converged (its comfort noise is commented out in
+   `aec_core.c`), so its ERLE is infinite. The output energy in every ERLE window is floored at 1 LSB^2 per sample, i.e. the
+   quantisation floor of an ideal int16 output. The same floor applies to H-A2 and H-A3. The oracle's ERLE on this harness is
+   therefore 55-65 dB, not §4.9's 46-57 (a lost harness with an unknown floor), and A1 asks the candidate to suppress far-only echo to
+   within 3 dB of that.
+4. *Segment D.* The measures of segment D start 0.5 s into it, because the echo tail of C is still in the microphone signal at its
+   start. Without the skip the oracle failed its own A5 (8 kHz, 180 ms, echo +6 dB).
+5. *Reproduction check.* §4.9's harness is lost and its levels and floor are unknown, so its numbers cannot be reproduced to 3 dB.
+   The check is replaced by two others. First, the oracle against itself gives zero deltas. Second, the baseline at echo 0 dB, the
+   level closest to §4.9's description, reads 41 dB at 16 kHz against §4.9's 38-40. The first build's row 0 (scratchpad
+   `aec/out/row0`) is superseded and not reported.
+6. *Spec choices the harness makes where the text is silent* (recorded so they cannot move): TCD reference files are split at pauses of
+   at least 0.5 s and trimmed to 100 ms margins before concatenation; segment E's delay is round(1.2 d); ERLE windows are
+   non-overlapping 250 ms; convergence time is the start of the last run of windows at or above 15 dB; near-speech gain uses a
+   second run with B's echo removed; the report-only echo leak uses a third run with B's near speech removed; divergence streams are
+   12 s at -25 dBFS with echo 0.5 x far, and their windows are 500 ms.
+
+**Harness frozen (2026-12-03, before variant 1):** `scripts/aec_harness.py` SHA-256 `5fa88ad4ba11c19d8b5b0c21621eabb894866b8257ba4bea3498ee18ed0fb496`,
+`scripts/aec_driver.c` SHA-256 `4b4630d98b80b284fdf0d9b961cfd80307a0ffced97d4fcb05bf683739fc8416`, host libraries from `scripts/build_host_libs.sh`
+(stub fixed in the same commit). The oracle against itself is identical on all 164 streams, with every criterion passing; a full run takes about 20 s on 16 cores.
+
+**Amendment 2 (2026-12-03, maintainer decision after V3 and the noise diagnostic of §6; before any V4 exists).** The noise diagnostic showed
+that at 16 kHz the A1 gap of V3 is the oracle muting the microphone noise (it writes exact zeros while the far end is active; its
+comfort noise is disabled), not echo. Once the noise is negligible, V3 equals the oracle's steady ERLE there. ERLE on a noisy microphone signal
+measures noise removal as much as echo removal, so:
+1. A1, A2, A4, A6 and A7 are measured on a **noise-free run** of each stream: far, echo path and near speech identical, microphone noise
+   set to zero. The 1 LSB^2 floor of amendment 1 stays (about 59 dB of headroom at the grid's echo level).
+2. A3 is measured on the noisy (-65 dBFS) run as before, but the Zimtohrli **reference is the echo-free microphone signal** (near speech
+   plus microphone noise over B), which is what an ideal canceller outputs, instead of the clean near speech. The near-speech gain clause is
+   unchanged.
+3. A5 and A8 are unchanged. The steady ERLE, C ERLE and convergence of the noisy run are still reported, report-only.
+4. Harness change, so (per the harness rule above) the oracle against itself, row 0 and V1-V3 are re-scored under the amended harness,
+   and their new hash replaces the old one before V4 is scored. The table of §6 keeps the old rows and adds the re-scored ones.
+5. H-A2 and H-A3 (real recordings, no noise-free version exists) are not changed now. They stay ERLE against the oracle. The known
+   effect is recorded here: an AEC that leaves background noise in place reads lower ERLE than the oracle's muting even when no echo
+   remains. Before H3 or H4 is scored, the report states the noise level of the far-end single-talk clips so that this can be judged.
+
+**Harness after amendment 2 (2026-12-03, before V4):** `scripts/aec_harness.py` SHA-256 `70bdad2ba466f14b017ec3e0263c96fcd1a26109a13f77390c426239a793c647`
+(`aec_driver.c` unchanged). The oracle against itself gives zero deltas and passes A1-A8 on all 164 streams. Row 0 and V1-V3 were re-scored (§6).
+
+**Decision on V8's deviations (2026-12-03).** The maintainer delegated the decision ("you decide, I've already stated our goals": improve
+quality, data-driven, against pre-registered metrics). Decided: **A3 (e6 pools, lower bounds -0.075 / -0.090) and A4 (segment C after
+double talk) are accepted as named deviations** for V8 (`19f87dd`). V8 then proceeds as a pass under "After a pass" below.
+Reasons: (1) both misses sit on a trade-off the oracle resolves by muting, which costs it 3-6 dB of near speech in double talk; V8 keeps
+the near speaker better in every cell. (2) Every other gate passes, with margin on footprint and cycles. (3) V8 fixes two defects of the
+shipped AEC: the collapse at echo-path gain of 0 dB or more, and divergence on harmonic far ends. (4) Only the sealed data can show
+whether the development result carries over. As for NS (§9f), the deviations stay on record: a later AEC that passes A3 and A4 outright supersedes this decision.
+Test-half seeds: the harness's per-instance seeds are offset by 1000 for FG/ML. This is a harness flag (`--seed-offset`) whose default of 0 must leave
+development output identical. The flag is checked on the oracle against itself and on V8's development grid before the test half is run.
+
+**After a pass.** (1) The chosen build is scored once on the TCD test half (FG far / ML near and the reverse, same grid and seeds
+offset by 1000) under A1-A8. The test half is then SPENT for the AEC. (2) H3 and H4 are scored once under H-A1-H-A3 (§3e). Neither
+result may change a constant. A failure is reported, and a fix needs fresh held-out data.
+
+## 3i. AEC round 2 development rule (written 2026-12-03, before any build of this round is scored and before the harness is changed)
+**Why a second round.** V8 failed H-A1 on H3 (§6). The cause was a start-up gate that never released (architecture doc §4.6 item 16).
+Its fix (`fde2665`) shows that V8's H-A2 pass came from the same defect. With the gate released, the median ERLE on the H3 far-end single-talk
+clips is 7.0 dB, against the oracle's 13.3. The §3h harness passed V8 for two reasons: its far end was digitally silent whenever no echo
+was wanted, and its microphone noise was 20-25 dB below real levels. Goal of this round: on real recordings, cancel echo at least as well
+as the oracle (H-A2) without degrading the near speaker (H-A1), and keep every §3h gate that V8 passed. Baseline (row 0, not counted):
+`fde2665`. V8 (`19f87dd`) and the oracle `475278e` are reported beside it.
+
+**Data (development).** (1) The §3h synthetic harness (TCD development speakers FA and MK only), changed as below. (2) **Real recordings,
+development use:** H3 and H4. Both are spent (§6), so they may now choose constants, and from here on they are development data, never
+evidence. (3) The TCD test half (FG, ML) is spent; it is not used for scoring. **Sealed:** the two fresh held-out sets H8 and H9 below.
+
+**Harness changes (one dated amendment of `scripts/aec_harness.py`, hash entered here before row 0 is scored; the oracle, row 0 and V8
+are scored under it).**
+1. *Loopback floor.* Every stream's far signal carries a floor of pink noise (1/f, 100 Hz-0.45 fs) at -55 dBFS, seeded per instance, through
+   the whole stream, including the near-only segment D. It goes through the echo path like the rest of the far signal.
+2. *Real microphone noise.* The noisy run uses pink microphone noise at -45 dBFS (the H3/H4 far-end clips sit at -46 to -40 dBFS) in
+   place of white noise at -65 dBFS. The noise-free run of amendment 2 (§3h) is unchanged and still carries A1, A2, A4, A6 and A7.
+   A3 and A5 use the noisy run, with the echo-free microphone signal as the Zimtohrli reference.
+3. *No-echo loopback streams (new, gated by A11).* Near speech only (the D-type near speaker, 20 s), microphone noise as in item 2, and a
+   far signal that never reaches the microphone: (i) pink noise at -55 dBFS; (ii) unrelated speech of the other development speaker at
+   -45 dBFS; (iii) the harmonic "music" stimulus of A8, gated 0.8 s on and 0.4 s off, at -40 dBFS. All three at 16 and 8 kHz, 4 instances each.
+4. *Low-level echo streams (new, gated by A12).* The 60 ms grid cell with the far signal at -45 dBFS instead of -25 dBFS (coupling -6 dB,
+   echo about -51 dBFS), at 16 and 8 kHz, 8 instances. Echo measures come from the noise-free run, as for A1: with -45 dBFS microphone noise,
+   a noisy-run ERLE would measure the noise, not the echo. Without these streams, a build could pass A11 simply by not cancelling quiet echo.
+5. *AECMOS on the harness (report-only).* AECMOS (16 kHz model) on segments A, B and D and on the no-echo streams, at 16 kHz. Report-only,
+   because the harness is synthetic. The real-recording gate (A13) carries the AECMOS check instead.
+
+**Criteria.** A1-A10 of §3h (with amendments 1 and 2) apply as written, on the changed harness. In addition:
+
+| # | Criterion |
+|---|---|
+| A11 | No-echo loopback, every stream: output level against the microphone within ±0.5 dB from 1.0 s to the end, and within ±1.0 dB over the whole stream. The mean Zimtohrli delta against the oracle (reference: the microphone signal) is ≥ -0.05 per rate. Unit test `test_aec_no_echo_loopback` passes unchanged |
+| A12 | Low-level echo: per rate, median steady ERLE (noise-free run) ≥ the oracle's median - 3 dB |
+| A13 | Real recordings, development: H-A1 and H-A2 of §3e as written, on H3 at 16 kHz, and H-A2 on H3 at 8 kHz, with the scorer `scripts/score_holdout_aec.py` unchanged. Also H-A1 and H-A2 on H4 resampled to 16 kHz. H4 at 48 and 32 kHz stays report-only (§3e amendment) |
+| A14 | Near-end level on real recordings: on the H3 near-end single-talk clips at 16 kHz, the median output-minus-microphone level is ≥ -0.2 dB, and no more than 2 % of the clips are below -3 dB |
+
+A13 and A14 use development data that has already been seen. A pass there is necessary but is not evidence; evidence comes only from H8 and H9.
+A14's bounds were set after the figures for `fde2665` were known (median -0.03 dB; 1 of 200 clips below -3 dB; oracle -0.01 dB, none below -1 dB).
+
+**Budget and choice.** As in §3h: at most 12 variants are scored on the full harness plus A13/A14, and each is counted and listed in §6
+("AEC round 2" table). Exploratory runs (single instances, or a subset of H3 or H4 of at most 50 clips per scenario) go in the round
+ledger and are not counted. Choice: among the variants that pass A1-A14, the one with the highest H3 16 kHz median ERLE delta against the
+oracle; ties go to fewer cycles. If none passes, the round is reported as negative with the failing criteria, and H8/H9 stay sealed
+unless the maintainer accepts named deviations.
+
+**Fresh held-out sets (sealed before variant 1 is scored; pinned in `scripts/holdout_manifest.json` before any download).**
+- **H8:** AEC Challenge ICASSP 2021 blind test set (16 kHz, real devices).
+- **H9:** AEC Challenge ICASSP 2023 blind test set (48 kHz).
+
+Neither set has been used by this project. Before they are sealed, the file names are checked against H3 and H4, and a clip that appears
+in either is dropped (the count is reported). If a set cannot be obtained, its replacement is chosen by the same rule, a public AEC set
+with real loopback recordings not used here, before any audio of it is processed.
+
+| # | Criterion |
+|---|---|
+| H-A4 | H8: H-A1 at 16 kHz and H-A2 at 16 and 8 kHz, as in §3e |
+| H-A5 | H9 resampled to 16 kHz: H-A1 and H-A2. At 48 and 32 kHz, absolute figures are report-only, as in the §3e amendment (oracle defect, §4.6 item 15) |
+
+**Amendment 1 to §3i (2026-12-03, after the oracle self-check and row 0 under the changed harness, before any variant is scored).**
+1. *Level clauses of A5 and A11.* With the loopback floor present, the oracle fails its own absolute level bounds. On segment D of the four
+   coupling cells it reads -1.14 to -1.65 dB (the other cells read -0.14 to -0.42). On one no-echo stream (music, 16 kHz, instance 0) it reads
+   -0.65 dB from 1.0 s on. A rule the oracle cannot meet does not measure "no worse than what ships". The level clauses of A5 and A11 therefore
+   become: per cell (A5) or per stream (A11), the candidate's level change is at most +0.5 dB and at least min(-0.5 dB, the oracle's own
+   value - 0.2 dB). The silent-far-end clause of A5 (0.1 dB) and the Zimtohrli clauses are unchanged. Row 0 passes A5 and fails A11 under
+   either reading, so the change was not chosen for row 0.
+2. *A12 ceiling.* The low-level echo sits about 51 dB below full scale, so the 1 LSB^2 output floor caps steady ERLE at about 39 dB; the oracle,
+   row 0 and V8 all read the cap (38.6-38.7 dB). A12 stays as written: it catches a build that leaves quiet echo in place, which is its purpose.
+3. *Choices the harness makes where §3i is silent* (recorded so they cannot move): pink noise is 1/f shaped in the FFT domain over
+   100 Hz-0.45 fs and scaled to RMS dBFS; the loopback floor is added after the far speech is scaled, passes the soft clip and the echo path,
+   and the soft-clip constant still comes from the speech RMS; the divergence stimuli and the silent-far-end stream get no floor; no-echo streams
+   use near speech at -31 dBFS active level (the grid's near level at echo 0 dB), speaker pairing alternating by instance, the "speech" far
+   at -45 dBFS active level, "music" at -40 dBFS active level; A11 levels are absolute, its Zimtohrli is the mean delta per rate (bootstrap
+   interval printed); low-level echo streams use echo 0 dB (near speech at -51 dBFS) and are judged by A12 only; AECMOS markers are st for A,
+   dt for B, nst for D (after the 0.5 s skip) and for the no-echo streams.
+4. *Harness:* `scripts/aec_harness.py` SHA-256 `c7fa845946b3405b1c71ca6f5f02937220682c6b287c58e29d596f7959b6a0b2` (`aec_driver.c` unchanged),
+   flag `--round2`. Without the flag its output is identical to the frozen §3h harness (checked on three cells, 4 instances, all extra streams,
+   oracle and V8). With it, the oracle against itself gives zero deltas.
+
+**H8 and H9 sealed (2026-12-03, before variant 1; no library or scorer has processed them, nobody has listened to them, no level was measured; only file names, headers and durations were read).**
+- **H8:** AEC Challenge ICASSP 2021 blind set, `microsoft/AEC-Challenge` at `8f861f0f`, `datasets/blind_test_set/noisy` (added 2020-10-02, during that challenge). No archive exists; the 1000 git-LFS files (16 kHz mono) are pinned by the listing `scripts/holdout_h8_files.tsv` (each file's LFS SHA-256 and size; listing SHA-256 `184ab89e...6166`, 355 MB in all). 100 sessions: far-end single talk 200 pairs, double talk 200, near-end single talk 100 (with and without movement), 6.8-42.1 s. Processed hash `691c36f4...be62`.
+- **H9:** AEC Challenge ICASSP 2023 blind set, `blind_test_set_icassp2023.zip` (4.64 GB, SHA-256 `4eb15a85...b200`; its MD5 matches the one the repository README publishes). 48 kHz mono: far-end single talk 300 pairs, double talk 300, near-end single talk 200, 12.2-77.8 s; the 800 personalised-track enrolment clips are stored apart (`subset=enrl`) and are not AEC test material. Processed hash `cd060638...0151`.
+- No session of either set occurs in H3, H4 or the other set, so no clip was dropped. Both rebuild to the same processed hash. Licence: repository MIT; data provided as is under its sources' terms, with no restriction on evaluation found.
+
+**Considered and withdrawn (2026-12-04): ERLE on echo-present frames.** After the 8 kHz H-A2 gap of the development build `1f9ccdc` was seen
+(first 50 H3 far-end clips: 11.2 against 17.3 dB), a change was drafted: ERLE only on frames where the microphone is 10 dB above its own floor,
+meant to remove the oracle's credit for muting background noise. On synthetic FA/MK clips (no real recording scored) it widened the gap from 7 to
+25 dB: the oracle mutes the noise during echo too, so the change kept that credit and dropped the quiet frames where both libraries tie. It was
+withdrawn before any commit; H-A2, A13, H-A4 and H-A5 stay as written. If 8 kHz H-A2 is the only failure at the end of the round, it is reported
+as a named deviation, not re-measured.
+
+**Echo-measure study (rule written 2026-12-04, before any of its measures is computed on real recordings).** Goal of the project: beat the
+oracle on quality, performance and footprint, refining a metric when data shows it misjudges the goal. Step 6 found such data: a comfort-noise
+variant raised AECMOS echo DMOS on the H3 far-end subset by +0.29 while whole-portion ERLE fell 0.26 dB, and the oracle's noise muting earns ERLE
+(above). This study decides, by data, which energy measure H-A2 uses.
+- *Data (development only):* the first 50 far-end single-talk clips (sorted) of H3 at 16 and 8 kHz and of H4 resampled to 16 kHz. Never H8/H9.
+- *Builds:* the oracle, `fde2665`, `add2ff9`, `1f9ccdc`, the two rejected step-6 variants (comfort noise + overdrive; overdrive only) and the
+  unprocessed microphone. None is scored as a counted variant.
+- *Measures:* M0, whole-portion ERLE (§3e, current). M1, echo-present-frame ERLE (the withdrawn draft). M2, far-coherent ERLE: the far signal is
+  aligned to the microphone by the peak of their cross-correlation (0-500 ms) over the whole clip; over the scored portion, Welch spectra (Hann,
+  32 ms, 50 % overlap) give the magnitude-squared coherence of the aligned far signal with the microphone and with the output, bias-corrected
+  ((γ² − 1/K)/(1 − 1/K), clipped at 0, K segments); the far-coherent power of a signal is Σ γ'² S over 100 Hz-0.45 fs; M2 = 10 log10 of the
+  microphone's far-coherent power over the output's, with the output term floored at the 1 LSB² floor of §3h amendment 1 over the same band.
+- *Reference:* AECMOS echo DMOS (16 kHz model; 8 kHz rows resampled to 16 kHz), which was trained on human ratings.
+- *Criterion:* Spearman correlation, over all (clip, build) pairs other than the oracle, between the measure's per-clip delta against the oracle and
+  the AECMOS echo-DMOS delta, per set and rate; the 95 % interval comes from 10 000 bootstrap resamples over clips (seed 20261203).
+- *Decision:* the measure with the highest pooled correlation replaces M0 in H-A2 (A13, H-A4, H-A5; bound unchanged: median no more than 3 dB
+  below the oracle) only if its correlation exceeds M0's by at least 0.10 and the bootstrap interval of that difference excludes 0. Otherwise M0
+  stays. If no measure reaches 0.30, the result goes to the maintainer before any change. The study's script, its hash and all figures go in §6;
+  M0 stays a report-only row whatever the outcome.
+- *First run (2026-12-04, `scripts/echo_measure_study.py` SHA-256 `af8ae7fb...1edc`).* Pooled Spearman with the AECMOS echo delta: M0 +0.562,
+  M1 +0.574, M2 +0.726; M2 − M0 +0.164 [+0.091, +0.239]. Median M2, oracle against `1f9ccdc`: 51.4 against 39.5 dB (H3 16 kHz), 50.7 against
+  40.2 (H3 8 kHz), 28.1 against 32.6 (H4 16 kHz). Not adopted: a synthetic check (FA/MK-free generated signals, no real audio) then showed that
+  clipping γ'² at 0 leaves a positive bias proportional to the output's noise power, so M2 as written still rewards muting background noise: with the
+  echo removed and the noise kept it reads up to 9 dB (noise -45 dBFS) or 20 dB (-35 dBFS) below a muted output.
+- *Amendment 1 to the study (2026-12-04, after the first run and the synthetic check, before any rerun):* M2 drops the clip at 0 (the
+  correction (γ² − 1/K)/(1 − 1/K) stays, the band sum of γ'² S may go negative and is then floored at the 1 LSB² output floor). On the synthetic
+  check this removes the noise-muting credit in 22 of 24 cases; a known limit remains for low-frequency-heavy far signals with loud noise and short
+  scored portions (16 kHz, pink far, noise -35 dBFS, 10 s: no separation), where the estimator's variance, not its bias, dominates. The study is
+  rerun once with this M2 under the same data, builds, criterion and decision rule. The first run's figures were seen before this amendment.
+  Whether "median no more than 3 dB below the oracle" suits M2 (both libraries can sit near the output floor) is a separate question; if M2 is
+  adopted, the bound goes to the maintainer with the rerun's medians before any counted run.
+- *Rerun (2026-12-04, SHA-256 `44e87644...6ba2`).* Pooled Spearman: M0 +0.562 [0.470, 0.645], M1 +0.574, M2 +0.701 [0.630, 0.762];
+  M2 − M0 +0.140 [+0.064, +0.218] (H3 16 kHz +0.080, H3 8 kHz +0.322, H4 16 kHz +0.056). **Decision: M2 replaces M0 in H-A2.** Median M2,
+  oracle against `1f9ccdc`: 54.5 / 39.9 dB (H3 16 kHz), 50.9 / 41.6 (H3 8 kHz), 29.9 / 36.5 (H4 16 kHz). Per clip, oracle minus `1f9ccdc`:
+  median +3.1, +7.3, 0.0 dB; a quarter or more of the clips have both libraries at the output floor. The bound is open (maintainer).
+- *Bound (maintainer's decision 2026-12-04; rule written before the cap is computed, after the rerun's medians were seen).* Beyond some level,
+  more cancellation is not heard, and the oracle reaches its high M2 by muting to near zero. Each clip's M2 is therefore capped at C, and H-A2 reads:
+  median over clips of min(M2, C) no more than 3 dB below the oracle's. C is set once, from the rerun's per-clip table (`results.csv`, development
+  data, all seven builds, the three groups pooled): for every C from 10 to 60 dB in 1 dB steps, fit AECMOS echo DMOS = a_clip + b·min(M2, C) by
+  least squares with one intercept per (group, clip); C is the value with the smallest residual sum of squares, rounded down to a whole dB. The
+  95 % interval of C (10 000 bootstrap resamples over clips within groups, seed 20261203) is reported. If the best C is at either end of the range
+  or b ≤ 0, the result goes to the maintainer instead. The same C applies to A13, H-A4 and H-A5 at every rate. It is never re-fitted on H8 or H9.
+- *Cap fitted (2026-12-04, `scripts/echo_measure_cap_fit.py` SHA-256 `a518cc7e...205a`): **C = 36 dB**, b = +0.063 DMOS per dB, 95 % interval
+  of C 29-51 dB.* Residual sum of squares 216.9 at 10 dB, 161.3 at 30, 158.2 at 35, 159.4 at 40, 171.1 at 60. Median min(M2, 36) on the study
+  clips, oracle / `1f9ccdc` / `add2ff9` / `fde2665`: 36.0 / 36.0 / 33.9 / 19.0 (H3 16 kHz), 36.0 / 36.0 / 36.0 / 23.7 (H3 8 kHz), 29.9 / 36.0 / 34.4 / 12.6
+  (H4 16 kHz). Consequence: where both libraries reach the cap on most clips, the median ties, so H-A2 can show "no worse" but not "better";
+  beating the oracle on echo is shown by H-A1 (AECMOS echo). Scorer: `scripts/score_holdout_aec.py` SHA-256 `dd7bf780...f300` computes M2
+  (code identical to the study's), gates on the capped median and keeps whole-portion ERLE as a report-only row; validated on the synthetic
+  FA/MK set (self-deltas 0, byte-identical reruns, unprocessed microphone 0 dB) and against the study's per-clip M2 on its 50 clips (≤ 5e-7 dB).
+
+**Amendment 3 to §3i (2026-12-04, maintainer's decision; after development steps 6-8 on the H3/H4 subsets, before any further counted run and before H8 or H9 is processed): double talk judged on echo and near speech together.**
+1. *Change.* In H-A1 wherever it is gated (A13 on H3 and H4 at 16 kHz, H-A4, H-A5; H-A3 at 48 kHz stays report-only), the two double-talk
+   clauses are replaced by: (a) the lower bound of the mean per-clip delta of (echo DMOS + other DMOS)/2 is ≥ -0.05, and (b) the lower bound of the
+   other-DMOS delta alone is ≥ -0.15. Bootstrap as before (paired, over clips, 10 000 resamples, seed 20261203). The far-end single-talk echo clause
+   and the near-end single-talk other clause are unchanged. Both separate double-talk deltas stay in every report.
+2. *Why.* On real recordings the double-talk deficit is a trade, not a distortion. On the first 50 H4 double-talk clips, on the 26 where the oracle
+   barely cancels (whole-portion ERLE < 3 dB; its output is close to the microphone), the development build removes the echo (echo delta +1.16) and
+   loses near speech (other delta -0.57, with some 0.5 s windows of silence); on the other 24 both deltas are positive (+0.19, +0.13). Over the 50
+   clips: echo +0.69, other -0.24 (H3 16 kHz: +0.04, +0.02). The per-clip echo and other deltas correlate at -0.82, and every change tried in steps
+   6-8 moved along that line. Gating each dimension alone requires keeping echo the oracle keeps, which is not "better than the oracle".
+3. *Guard.* (b) keeps a build from passing by muting the near speaker. Its bound (-0.15) was set after the figures above were known; the
+   development build `4c5f44e` does not meet it on the H4 subset (lb -0.495 at n = 50), so it does not pass that build.
+4. *Re-scoring.* Row 0 and variant 1 are re-scored on H-A1 from their existing per-file results (no audio is reprocessed) and the results added to
+   §6; not new counted variants. The scorer change and its hash are recorded here before any counted run.
+5. *Scorer:* `scripts/score_holdout_aec.py` SHA-256 `0c178d3e...3af4` (adds explicit §3i A13 verdict lines for H4 at 16 kHz). Validated on the
+   synthetic FA/MK set (oracle against itself: all lower bounds +0.0000, pass; two runs byte-identical).
+
+**Amendment 4 to §3i (2026-12-04, maintainer's decision, after variant 3 and development step 11): development on the full H3 and H4 sets.**
+The limit of 50 clips per scenario for exploratory runs is dropped: H3 and H4 are spent development data (never evidence), and exploratory runs
+may use all of them. Reason: on 50 clips the double-talk lower bounds cannot resolve the margins that decide a counted run. Every build of steps
+5-11 sits within about 0.01 of the H3 double-talk combined bound, and variant 3's 50-clip projection (lb -0.011) missed its full-set value
+(-0.050) by four times that. Counted runs are unchanged (full harness grid plus A13/A14 on the full sets, at most 12, each listed in §6); H8 and H9
+stay sealed and remain the only evidence.
+
+**After a pass.** The chosen build is scored once on H8 and H9. Both are then spent, and neither result may change a constant. (Done 2026-12-04 for `ac085b4`: H8 and H9 are SPENT; result in §6.)
+
+## 3j. Continuous integration (maintainer's decision 2026-12-04)
+**Purpose.** CI keeps the codebase improving as it evolves. It uses the same metrics this document judges success by, and compares every change
+against the code it changes: the baseline is the pull request's base ref (`main` for pushes), not a fixed build. The oracle `475278e` was the
+starting point; it may appear as a report-only reference row, never as the bar.
+**What runs** (`tools/gate/run_gate.sh`, judged by `tools/gate/summarize.py`, both in the repository; pinned metric versions in
+`tools/gate/requirements.txt`; cycles on the Thingino QEMU fork with the howvec plugin of §3b):
+- *fast* (every push): unit tests on the host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`; the ABI check; the defect sweep; footprint
+  F1-F4 and cycles P1/P3 against the baseline; the AEC harness `--round2` full grid, 8 instances (A1-A12).
+- *aec-real*: A13 and A14 on the full H3 and H4 development sets (§3i amendment 4), with the scorer's rules (capped far-coherent ERLE, amendment 3).
+- *ns-real*: B1-B3 and B11 on D1.
+The rules and bounds are those of §3, §3a, §3b, §3h and §3i, with the baseline in place of the oracle: no criterion may be worse than the baseline
+by more than its stated margin, and footprint and cycles may not exceed the baseline's.
+**Sealed sets are never used by CI.** CI runs are monitoring of development builds on development data. They are not counted variants: the
+budgets and choice rules of a development round still apply only to the counted runs listed in §6. The manual held-out job stays for one-off
+release scoring.
+**Known items.** An item accepted by a dated decision is listed in `tools/gate/known_issues.json` with its measured value and the reference here.
+CI shows it as a warning; a value worse than the recorded one fails. An item keyed to a baseline commit applies only while that is the baseline.
+**This pull request against `main` (`1f0a840`), accepted as deviations (maintainer, 2026-12-04).** `main`'s AEC (PR #2) barely cancels on real
+recordings (capped far-coherent ERLE median 3.6 / 2.3 dB on H3 / H4 at 16 kHz against this branch's 35.4 / 36.0; far-end echo DMOS +1.04 / +1.41,
+double-talk combined +0.28 / +0.35 for this branch). NS passes B1-B3 and B11 against `main`. The deviations: the double-talk near-speech guard
+(H3 lb -0.29, H4 -0.50; the same trade as against the oracle); footprint and cycles (`.text` 33 084 → 45 647 B, AEC heap 102 544 → 245 772 B,
+AEC cycles 1.215 x at 16 kHz and 1.050 x at 8 kHz, AGC heap 44 → 84 B, AGC stack 168 → 176 B, AGC cycles 1.081 x / 1.278 x); harness A5 Zimtohrli
+in 16k-d60-e6-c0 / c6 (-0.073 / -0.087). They lapse once this branch is merged and becomes the baseline.
+The known-item values for compiler-sensitive metrics (`.text`, cycles, stack) are recorded from CI's toolchain (Ubuntu 24.04, gcc-14 mipsel), run 47450667976 (`.text` 33 539 → 45 947 B, AEC cycles 1.209 x / 1.045 x, AGC stack 188 → 196 B); the byte counts of the paragraph above are the local figures. A manual run with `baseline` and `candidate` set to the same commit self-tests the rules: every criterion must pass with zero deltas.
+The CI step that scored ViSQOL on single TCD-VoIP clips against `main` is retired: it was noisy (the same unchanged NS passed and failed rows in
+one run), and its "AEC" rows never called the AEC (`tests/process_wav.c` has no far-end input).
+
+## 4. Report-only (never blocking)
+Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
+the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.
+
+## 5. Validating the gate before trusting it
+- The oracle scored against itself must give exactly 0 on every row and pass.
+- Known-bad builds must fail: the original over-subtraction NS (`75e00c4`), which scored −0.30 on the development half.
+- Unprocessed audio as the candidate must fail B5.
+- The script must reproduce the delay check (96 samples) and refuse to score a file whose measured lag disagrees.
+- A build with a padded static table must fail F1 or F4; an NS built at `-O0` must fail P1.
+- The oracle against itself gives equal footprint and identical instruction counts.
+- Estimate the QEMU runtime (files × 2 libraries × rates, plus scoring) before anyone proposes replacing the CI step.
+
+## 6. Where the current build stands (context, not part of the rule)
+Development half, policy 1, delay-compensated Zimtohrli: 16 kHz +0.026 (30 of 34 files), 8 kHz +0.024 (28 of 34); per type the
+weakest is car at −0.03. Under the earlier point-mean form of B1 and B2 both hold on development data; the interval form of B1 has not been computed, and with 8-10 files per type it may fail for car. The footprint (§3a) and performance (§3b) rules have not been measured. B9 and the test half are not yet measured, and the
+development figures are optimistic because that half was used to choose among about ten builds.
+
+**First scoring of the interval rule (2026-12-03, candidate `e98aed6`, oracle `475278e` built for the host, development half FA+MK,
+n = 34, policy 1; lag exactly 96/48 samples on every file):**
+
+| Rate | babble (n 7) | car (n 9) | office (n 9) | road (n 9) | Overall | Worst file |
+|---|---|---|---|---|---|---|
+| 16 kHz | +0.136 [−0.059, +0.318] FAIL | −0.035 [−0.090, +0.013] FAIL | +0.041 [−0.072, +0.140] FAIL | +0.005 [−0.017, +0.028] pass | +0.031 [−0.022, +0.086], B2 pass | C_09_NOISE_FA (babble) −0.351, **B3 FAIL** |
+| 8 kHz | +0.164 [+0.063, +0.280] pass | −0.026 [−0.110, +0.053] FAIL | −0.027 [−0.083, +0.020] FAIL | +0.022 [−0.021, +0.073] pass | +0.026 [−0.018, +0.071], B2 pass | C_14_NOISE_FA (car) −0.275, B3 pass |
+
+Means are mean delta [95% bootstrap interval]. Raw / oracle / candidate means: 16 kHz 3.453 / 3.578 / 3.609, 8 kHz 3.657 / 3.808 / 3.833.
+The 8 kHz point mean reproduces the earlier figure (+0.0255 vs +0.024); 16 kHz gives +0.031 against +0.026 (29 of 34 files within
+−0.05 against 30), cause not investigated. Findings: (1) with 7-9 files per type the intervals are 0.1-0.4 wide, so B1 fails on
+spread as much as on the mean (babble at 16 kHz has the largest mean gain and still fails); the TCD development half is too small to
+pass or fail the interval rule with confidence. (2) B3 fails on a single babble file at 16 kHz (−0.351; the same file is +0.12 at
+8 kHz), and C_14_NOISE_FA (car) is −0.18 and −0.28; both need a look as possible defects. (3) The "8 gate clips" are C_02-C_05 as
+FA and FG; the FG four belong to the spent test half, so the default set is the 34 development files (38 with the four FA gate
+clips: same verdicts except babble at 16 kHz, which passes B1 at −0.041). Policy 2 (report-only): 16 kHz overall −0.007, worst
+−0.496 (C_12_NOISE_MK); 8 kHz +0.035, worst −0.262.
+
+**First D1 scoring (2026-12-03, candidate `e98aed6`, 400 VoiceBank+DEMAND training clips, subset `7bfcc5b`, lag 96/48 on every file):
+the candidate FAILS B1, B2 and B3 at both gated rates.** Policy 1, overall delta: 16 kHz −0.071 [−0.082, −0.059], 8 kHz −0.070
+[−0.085, −0.056]; only car is better than the oracle (+0.12 / +0.11); station and traffic are worst (about −0.15); 14 and 16 files
+below −0.30 (worst −0.47 at 16 kHz, −1.00 at 8 kHz). The deficit grows with SNR (16 kHz: 0 dB −0.02, 5 dB −0.05, 10 dB −0.09,
+15 dB −0.11). Report-only: 32 kHz −0.021, 48 kHz −0.004 (car +0.20 / +0.23). This contradicts the TCD development half (+0.03), which
+was used to choose among about ten builds and is now known to flatter the candidate. Diagnosis in progress (§4.6 rule).
+
+**NS quality fix attempt on D1 (2026-12-03, oracle `475278e`, policy 1 unless noted, lag 96/48 on every file; at most six D1-scored builds).**
+Each row is one build scored on all 400 clips. B1 = noise types whose bootstrap lower bound is below -0.05 (16 / 8 kHz); B3 column =
+worst file (files at or below -0.30). TCD = development half (34 files, regression check only). PESQ (wb at 16 kHz, nb at 8 kHz) and
+DNSMOS P.835 SIG, BAK, OVRL are candidate minus oracle on D1, report-only and not used to choose builds. Cells are 16 kHz / 8 kHz.
+
+| Build | D1 overall delta (B2) | B1 fails | B3 worst (n <= -0.30) | D1 pol 2 overall | TCD dev pol 1 | PESQ | DNSMOS OVRL | SIG | BAK |
+|---|---|---|---|---|---|---|---|---|---|
+| HEAD e3c3da6 (reproduction of the first D1 scoring, not counted) | -0.0707 / -0.0702 | 9 / 8 of 10 | -0.472 (14) / -1.001 (16) | -0.0781 / -0.0640 | +0.0308 / +0.0255 | -0.157 / -0.159 | -0.056 / -0.043 | -0.094 / -0.068 | -0.081 / -0.079 |
+| A: fall_ref = sp (`20055b5`) | -0.0583 / -0.0568 | 9 / 9 of 10 | -0.492 (9) / -0.932 (12) | -0.0724 / -0.0624 | +0.0506 / +0.0478 | -0.113 / -0.148 | -0.050 / -0.045 | -0.099 / -0.086 | -0.064 / -0.065 |
+| B: gain smoothing, up 0.6 / down 0.3 | -0.0885 / -0.0898 | 9 / 9 of 10 | -0.516 (18) / -0.906 (27) | -0.1019 / -0.1049 | +0.0651 / +0.0498 | -0.131 / -0.168 | -0.064 / -0.057 | -0.105 / -0.089 | -0.096 / -0.100 |
+| B2: gain smoothing, up 0.5 / down 0.8 | -0.0811 / -0.0798 | 9 / 9 of 10 | -0.515 (16) / -0.912 (24) | -0.0979 / -0.0923 | +0.0664 / +0.0479 | -0.128 / -0.162 | -0.057 / -0.046 | -0.104 / -0.081 | -0.079 / -0.077 |
+| C: per-bin presence lift | -0.0580 / -0.0563 | 9 / 9 of 10 | -0.490 (8) / -0.932 (12) | -0.0718 / -0.0617 | +0.0509 / +0.0481 | -0.112 / -0.147 | -0.049 / -0.045 | -0.098 / -0.086 | -0.062 / -0.065 |
+| D: A + absence cap 0.85 (kept) | -0.0555 / -0.0542 | 9 / 9 of 10 | -0.500 (8) / -0.926 (14) | -0.0688 / -0.0630 | +0.0502 / +0.0507 | -0.112 / -0.148 | -0.050 / -0.043 | -0.103 / -0.086 | -0.059 / -0.060 |
+| E: D + policy-1 floor 0.200 | -0.0523 / -0.0547 | 8 / 9 of 10 | -0.497 (10) / -0.928 (14) | -0.0688 / -0.0630 | +0.0349 / +0.0493 | -0.115 / -0.153 | -0.045 / -0.042 | -0.108 / -0.097 | -0.032 / -0.034 |
+
+Result: the candidate still FAILS B1, B2 and B3 at both rates after six builds (cap reached; best build D, overall -0.056 / -0.054,
+only car passes B1, 8 and 14 files below -0.30). Findings: (1) the `fall_ref` fix (A) is the only change that helps clearly
+(+0.012 / +0.013) and also raises PESQ (+0.044) and OVRL. (2) Time smoothing of the final gain, the diagnosis's main suggestion,
+makes D1 worse in both forms tried (B, B2: -0.03 to -0.02) and lowers PESQ and DNSMOS, while it raises the TCD half: the TCD half
+rewards smoothing and D1 does not. (3) Lifting presence per bin (C) changes D1 by +0.0003. (4) A higher absence-prior cap (D) gives
++0.003; a deeper floor (E) +0.003 at 16 kHz and nothing at 8 kHz, with TCD 16 kHz down 0.015. (5) No build raises Zimtohrli while
+lowering both PESQ and OVRL relative to HEAD (flag check: none). (6) The 20-30 percent of the gap the diagnosis attributed to jitter
+and high-SNR under-suppression is not recoverable by these local changes; a different structure (see the oracle's behaviour in
+pauses and in active frames separately) is needed. Guard tests added (`tests/unit_tests.c`, `ns_test_state` hook, `make test` builds
+with `-DNS_TEST_HOOKS`): onset loss (0.04 dB, bound 3) and recovery after a 20 dB noise drop (+2.4 dB, bound 6) hold; the gain-jitter
+guard (2.0-2.3 dB, bound 2.0) and the LF-bias guard (-3.7 dB, bound -3) fail on HEAD and still fail on D, so they print OPEN and
+fail only with `NS_GUARD_STRICT=1`. The jitter stimulus (level random walk) does not reproduce the 4-5 dB jitter of real pauses: in
+stationary synthetic noise the gain is pinned at the floor, so that guard cannot discriminate the smoothing builds; it needs a real
+noise recording. Footprint of D (MIPS, stripped, `make`): `.text` 35184 B (oracle 74406), `.data + .bss` 176 B (oracle 332), NS heap
+7756 B (oracle 27156), NS process stack 3576 B (oracle 5224): F1-F4 hold. P2: NS oracle/candidate 2.28 (16 kHz), 2.33 (8 kHz), pass.
+Unit tests pass on host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`.
+
+**NS quality fix, round 2 (2026-12-03, oracle `475278e`, policy 1 unless noted; lag 96/48 on every file; at most six D1-scored builds this round, three used).**
+Root cause (architecture doc section 4.6, defects 11 and 12): `gamma` was taken from the smoothed power. B11 (ViSQOL, speech mode, paired bootstrap lower bound >= -0.05) was added before any round-2 build was scored. Cells are 16 kHz / 8 kHz.
+
+| Build (round 2) | D1 overall delta (B2) | B1 fails | B3 worst (n <= -0.30) | B11 ViSQOL delta [95% CI] | D1 pol 2 overall | TCD dev pol 1 | PESQ | DNSMOS OVRL | SIG | BAK |
+|---|---|---|---|---|---|---|---|---|---|---|
+| G1: instantaneous gamma (`e5f62b3`) | +0.0236 / +0.0166 | 3 / 3 of 10 (babble, cafeteria, meeting) | -0.548 (3) / -1.095 (7) | +0.035 [+0.017,+0.053] / +0.025 [+0.007,+0.044] | +0.0049 / -0.0022 | -0.0056 / +0.0230 | -0.010 / -0.011 | -0.010 / -0.015 | -0.051 / -0.052 | +0.021 / +0.018 |
+| G2: G1 + presence from smoothed gamma at 3x noise, fall 0.92, cap 3, hold 5, 40-frame warm-up (`50899de`) | +0.0170 / +0.0176 | 1 / 0 (16 kHz babble, lower bound -0.051) | -0.165 (0) / -0.257 (0) | +0.010 [-0.006,+0.028] / +0.008 [-0.009,+0.025] | +0.0105 / +0.0076 | +0.0522 / +0.0813 | +0.007 / -0.006 | -0.010 / -0.020 | -0.057 / -0.060 | -0.003 / -0.022 |
+| G3: G2 with presence scale 4, hold 3, 50-frame warm-up (kept) | +0.0162 / +0.0177 | 0 / 0 (min lower bound -0.047 / -0.045) | -0.170 (0) / -0.253 (0) | +0.009 [-0.008,+0.027] / +0.008 [-0.009,+0.025] | +0.0147 / +0.0111 | +0.0478 / +0.0824 | +0.004 / -0.006 | -0.011 / -0.022 | -0.049 / -0.057 | -0.017 / -0.033 |
+
+Result: **G3 passes B1, B2, B3 and B11 at 16 and 8 kHz, policy 1, on D1.** Weakest noise types in G3 (mean delta): babble -0.031 / -0.006, ssn -0.012 / -0.029, station -0.013 / -0.016; car +0.141 / +0.119 supplies much of the overall mean. Margins are thin (lower bounds 0.003-0.005 above -0.05; babble at 16 kHz), the parameters (presence scale, fall weight, cap, hold, ramp length and start) were chosen on D1 with a numpy port that scored about 280 variants, so D1 is now a development set for NS and the pass is not an independent confirmation; the held-out sets of section 3e have not been touched. Policy 2 (report-only) remains below policy 1: B1 fails 2 / 4 of 10, worst -0.509 / -0.878. TCD development half (regression only) rose to +0.048 / +0.082 (G1 alone had fallen to -0.006 at 16 kHz: that half rewards the smoothing that D1 penalises, and it also rewards the ramp). PESQ and DNSMOS stay within 0.03 of the oracle except SIG (-0.05) and BAK at 8 kHz (-0.033); report-only. Method note: gate scores are the C builds; the numpy port reproduced G1 (+0.0236 / +0.0166 against +0.024 / +0.017) and G2 to within 0.001.
+Guards (`tests/unit_tests.c`): gain jitter 1.72 / 1.98 dB (bound 2.0) now passes and is a hard assertion; onset loss 0.01-0.02 dB and noise-drop recovery +2.4 / +1.8 dB hold; the LF tracker-bias guard worsened (-9.0 / -7.0 dB against bound -3) and stays OPEN (`NS_GUARD_STRICT=1` fails). The policy-2 steady-state attenuation bound was lowered 16.5 -> 15.5 dB and the policy-2 start-up bound 12.0 -> 11.0 dB: one 60-frame white-noise realization spans 16.0-18.8 dB at steady state (12 seeds, same on G1: 16.2), so 16.5 sat at the edge of the noise, and the warm-up ramp lowers the 30-60 frame window by design (policy 2: 11.75 dB measured). Policy 0 and 1 bounds unchanged and met (6.8 / 12.8 dB).
+Footprint of G3 (MIPS, stripped, each tree's own `make`): `.text` 35296 B (oracle 74406, 0.47), `.data + .bss` 176 B (oracle 332), NS heap 7756 B (oracle 27156), NS process stack 3552 B (oracle 5224): F1-F4 hold. P2: NS oracle/candidate 2.23 (16 kHz), 2.28 (8 kHz), pass. Unit tests pass on host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`.
+
+**NS noise estimator, round 3 (2026-12-03, rule section 3f, oracle `475278e`, G3 `5f54018`; policy 1; lag 96/48 on every file; 10 of 10 variants used; result: NEGATIVE, G3 stays v1).**
+Method: the noise tracker of G3 was replaced by the speech-presence-probability MMSE estimator of Gerkmann and Hendriks (IEEE TASLP 2012) as specified in the round brief (xi_opt 15 dB, P(H1) 0.5, posterior P = 1/(1+(1+xi)exp(-(Y2/N) xi/(1+xi))), Pbar 0.9/0.1 with the 0.99 stuck-bin cap, N = a N + (1-a) E, E = (1-P) Y2 + P N), keeping the filterbank, the delay, the gain rule, the start-up ramp, the 2-frame initialisation and the ABI. Every variant is a C host build (`gcc -O2`, same driver as section 9) scored on D1 (400 clips), D2 (80 clips, the living-like set of the diagnosis) and the TCD development half (38 files) at 16 and 8 kHz; the oracle and G3 scores are the ones of the diagnosis (G3 +0.0162 / +0.0177 on D1, -0.0143 / -0.0080 on D2, +0.0450 / +0.0764 on TCD, 16 / 8 kHz). Delay advanced by the known 96 / 48 samples, paired bootstrap 10 000 resamples over files, seed 20261203. Oracle and G3 outputs were not recomputed. Cells are 16 kHz / 8 kHz, candidate minus oracle unless noted; "vs G3" is candidate minus G3.
+
+| Variant (all with the MCRA presence unless noted) | D1 vs oracle | D1 vs G3 | D1 B1 fails (min lower bound) | D1 files <= -0.30 (worst) | D2 vs oracle (lower bound) | D2 vs G3 | TCD dev vs oracle (worst) |
+|---|---|---|---|---|---|---|---|
+| V1: SPP noise (xi 15 dB, a 0.8), MCRA presence kept | +0.0166 / +0.0133 | +0.0004 / -0.0044 | 1 / 0 (-0.062 / -0.042) | 0 (-0.155) / 0 (-0.256) | -0.0162 (-0.043) / -0.0165 (-0.034) | -0.0019 / -0.0085 | -0.083 (-0.443) / -0.002 (-0.235) |
+| V2: V1, presence prior from the SPP posterior (spp = 0.8 spp + 0.2 P) | +0.0230 / +0.0181 | +0.0069 / +0.0004 | 1 / 1 (-0.076 / -0.072) | 0 (-0.160) / 0 (-0.297) | -0.0161 (-0.044) / -0.0151 (-0.033) | -0.0019 / -0.0071 | -0.103 (-0.606) / -0.026 (-0.246) |
+| V3: V2 with xi 10 dB | +0.0150 / +0.0054 | -0.0012 / -0.0123 | 2 / 2 (-0.095 / -0.099) | 0 (-0.184) / 2 (-0.343) | -0.0102 (-0.040) / -0.0115 (-0.031) | +0.0041 / -0.0034 | -0.133 (-0.623) / -0.068 (-0.364) |
+| V4: V2 with the update input bounded, min(Y2, 3 N), in every frame | +0.0284 / +0.0198 | +0.0122 / +0.0022 | 1 / 1 (-0.089 / -0.098) | 0 (-0.151) / 2 (-0.360) | -0.0026 (-0.032) / -0.0069 (-0.026) | +0.0117 / +0.0011 | -0.041 (-0.558) / -0.003 (-0.281) |
+| V5: V4 with xi 10 dB | +0.0123 / -0.0031 | -0.0039 / -0.0207 | 2 / 3 (-0.103 / -0.119) | 0 (-0.194) / 2 (-0.451) | -0.0162 (-0.055) / -0.0132 (-0.034) | -0.0019 / -0.0051 | -0.090 (-0.744) / -0.060 (-0.316) |
+| V6: V4 with xi 20 dB | +0.0271 / +0.0228 | +0.0109 / +0.0052 | 1 / 1 (-0.074 / -0.058) | 0 (-0.223) / 0 (-0.276) | -0.0149 (-0.042) / -0.0150 (-0.032) | -0.0006 / -0.0070 | -0.022 (-0.562) / +0.035 (-0.144) |
+| V7: V4 with a 0.9 (xi 15 dB) | +0.0316 / +0.0285 | +0.0155 / +0.0109 | 1 / 1 (-0.074 / -0.089) | 0 (-0.156) / 1 (-0.359) | **+0.0013** (-0.027) / -0.0085 (-0.030) | +0.0156 / -0.0005 | -0.038 (-0.563) / +0.021 (-0.207) |
+| V8: V4 with a 0.95 | +0.0251 / +0.0273 | +0.0089 / +0.0097 | 1 / 1 (-0.060 / -0.068) | 0 (-0.174) / 2 (-0.369) | -0.0049 (-0.033) / -0.0059 (-0.026) | +0.0094 / +0.0021 | -0.020 (-0.560) / +0.027 (-0.208) |
+| V9: V7 with spp = Pbar (0.9 smoothing, no MCRA state) | +0.0308 / +0.0291 | +0.0146 / +0.0115 | 1 / 1 (-0.072 / -0.074) | 0 (-0.156) / 0 (-0.297) | **+0.0017** (-0.027) / -0.0067 (-0.029) | +0.0160 / +0.0013 | -0.018 (-0.549) / +0.029 (-0.105) |
+| V10: V9 as shipped-form code: the bound only while the stuck-bin cap is active, noise floor at initialisation | +0.0326 / +0.0326 | +0.0164 / +0.0149 | 1 / 1 (-0.064 / -0.059) | 0 (-0.152) / 0 (-0.254) | -0.0030 (-0.031) / -0.0097 (-0.031) | +0.0112 / -0.0016 | -0.009 (-0.550) / +0.043 (-0.100) |
+
+(V1 D2 and the D1 rows of V1 and V2 are from the first runs; D2 "lower bound" is the lower end of the bootstrap interval; a build counts one variant however many sets it was scored on. Raw files: scratchpad `r3/res`, ledger `r3/LEDGER.txt`, final source of V10 `r3/ns_v10.c`.)
+
+Result per criterion (best variants V7, V9, V10; the others fail the same ones or more):
+- **R1: fails for every variant.** B1 fails on babble in every variant at one or both rates (V10: -0.050 [-0.064, ...] at 16 kHz and -0.038 [-0.059, ...] at 8 kHz; G3 had 0 failures, minimum lower bound -0.047 / -0.045). B3 (amended) holds for V1, V2, V6, V9, V10 (no file at or below -0.30 on D1) and for V3, V4, V5, V7, V8 only through the 0.5 % allowance (1-2 files at 8 kHz; none below -0.50). B11 was not computed: R1 already fails.
+- **R2: fails for every variant.** Overall D2 mean vs the oracle is at best +0.0013 / +0.0017 at 16 kHz (V7, V9) but -0.0085 / -0.0067 at 8 kHz; V10 (the code that would ship) -0.0030 / -0.0097. Lower bounds are -0.027 to -0.032 at 16 kHz (the -0.05 bound holds), -0.026 to -0.034 at 8 kHz. The worst D2 file is liv50 (SqueakyChair, first 0.25 s, the start-up ramp) at -0.62 at 16 kHz in every variant, identical to G3 (-0.619); one file of 80 moves the mean by up to 0.008, and without liv50 the 16 kHz D2 mean of V10 would be +0.005.
+- **R3: D1 holds, D2 does not at 8 kHz.** V10 is +0.0164 / +0.0149 over G3 on D1 (lower bounds above 0) and +0.0112 / -0.0016 on D2; V7 and V9 are +0.0156 / +0.0160 and -0.0005 / +0.0013 on D2.
+- **R4: fails for V2, V4, V7, V9 and V10 (the others not run).** `make test` with the V10 code: the gain-jitter guard (hard assertion, bound 2.0 dB) measures 2.84 dB at 16 kHz (G3 1.72); V4, V7 and V9 fail earlier on the policy 3 steady attenuation bound (>= 21.0 dB; V4 measured 20.3 dB at 16 kHz and 19.5 dB at 8 kHz, V9 20.3 / 20.3; V10's bounded-only-when-stuck update gives 21.4 / 20.8 dB on four seeds and passes the unit test), V2 on the high-band delay test through the NaN of defect 13b; V3, V5, V6 and V8 were not run through the tests because R1 and R2 already fail for them. Only V1 (MCRA presence) passes the jitter guard. The LF tracker-bias guard (`NS_GUARD_STRICT=1`), which G3 fails at -9.0 / -7.0 dB, improves with the SPP estimator but still fails: V1 -4.3 dB at 16 kHz (bound -3). No test bound was changed.
+- **R5: passes for V10 (the only one measured).** MIPS, each tree's own `make`, stripped: `.text` 35176 B (G3 35296, oracle 74406), `.data + .bss` 176 B (oracle 332), NS state 6712 B against 7752 B (G3) and 27156 B (oracle) because the two minimum-statistics arrays are gone. Stack not re-measured (no array added). P1, howvec under `qemu-mipsel -cpu XBurstR2`, estimated cycles per frame, oracle / G3 / V10: 16 kHz 356,733 / 159,900 / 168,937 (oracle / V10 2.11), 8 kHz 176,061 / 77,310 / 81,086 (2.17); two runs byte-identical. The SPP update costs about 6 % more cycles than the G3 tracker (an extra divide and the exponential per bin).
+- Report-only, D2 DNSMOS P.835 at 16 kHz (model file only, V10 vs oracle): BAK -0.081 [-0.143, -0.031] (G3 -0.084; V10 vs G3 +0.002), SIG -0.002, OVRL -0.025 [-0.067, +0.009] (G3 -0.029). The target weakness (background attenuation on non-stationary household noise) is not moved by the estimator.
+
+Findings. (1) An unbiased SPP noise estimate is almost the same estimate as G3's under the noises that matter here: a trace of V1 on D2 against a centred 1 s mean of the true noise gives a median silence-frame error of -10.8 dB for V1 and -10.3 dB for G3 (impulsive classes Munching, Typing, ShuttingDoor sit 15-20 dB below their own mean power because a presence-based tracker treats the bursts as speech), and +0 to -2.5 dB for the stationary classes in both. The +0.08 of the true-noise experiment of the diagnosis needs the burst power, which no causal presence-based tracker credits to the noise; so the whole of the round-3 gain on D1 (+0.016) comes from other effects (a less low-biased level in stationary noise, the slower smoothing, presence from the posterior) and does not reach D2. (2) The stuck-bin guard of the paper fails on dynamic range: with the posterior capped at 0.99 the update adds 0.002 Y2 per frame, so a bin whose speech peak is 60 dB above the noise gains 45 dB of noise estimate in 0.5 s (TCD C_04_NOISE_FA at 16 kHz: noise 34 dB at 1.0 s, 80 dB at 2.1 s) and the utterance is then suppressed as noise. Bounding the update input (V4 against V2) is worth +0.005 on D1 and +0.014 on D2 at 16 kHz; applying the bound only while the guard is active (V10) keeps the stationary-noise estimate unbiased and the policy-3 depth within 0.3 dB of G3 at 16 kHz (21.4 against 21.7 dB; 20.8 against 21.7 at 8 kHz). (3) Slower smoothing helps up to 0.9 (V7 against V4 +0.003 / +0.004 on D1 and D2 at 16 kHz) and not beyond (0.95, V8); xi_opt 15 dB is the best of 10, 15 and 20 dB on D2 (V5 and V6 are worse by 0.012-0.014). (4) The posterior from the SPP as presence prior (V2 against V1) is worth +0.006 / +0.005 on D1 and nothing on D2, and it is the likely cause of the steady-noise gain jitter of 2.84 dB in V10 against 1.72 dB in G3 (inferred: V1, which keeps the MCRA prior, is the only variant that stays within the guard; the other builds stopped at earlier assertions or were not run): the likelihood-ratio posterior with a fixed 15 dB prior SNR flips bins between present and absent more often than the 0.8-smoothed MCRA indicator. (5) Babble B1 fails in every variant: speech-like noise is exactly what a presence-probability tracker cannot separate from speech, and the unbiased level raises the speech distortion the G3 tracker avoided by sitting low. (6) The D2 verdict at 8 kHz is within noise of zero (interval -0.03 to +0.01) and at 16 kHz the mean is carried by one start-up file; neither the 16 kHz +0.001 of V7 and V9 nor the -0.007 / -0.010 at 8 kHz would be reproduced with a different draw, and neither is claimed. A round that passes needs a structural change of the start-up (a ramp that depends on a presence detector, diagnosis candidate A2) or of the gain jitter, and a fresh D2.
+Decision: no variant passes R1, R2 and R4; **G3 stays v1, `src/ns.c` is unchanged, no held-out data were touched.** Defects found in the candidates (not in shipped code) are in the architecture document section 4.6, item 13.
+
+**AEC round (rule §3h with amendment 1; oracle `475278e`; harness frozen as in §3h; development speakers FA and MK only; 10 of 12 variants used).**
+Steady ERLE medians (segment A, 4-8 s, 8 instances per cell), oracle / candidate, dB. Coupling cells are d = 60 ms, echo +6 dB against the near speech.
+
+| Build | 16k d20 | 16k d60 | 16k d100 | 8k d20 | 8k d60 | 8k d100 | 8k d180 | 16k c0 / c+6 | 8k c0 / c+6 | Verdicts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Row 0: baseline `fd1d2bf` (not counted) | 58.2 / 41.0 | 58.2 / 41.2 | 58.1 / 40.9 | 57.0 / 33.0 | 56.7 / 30.6 | 57.8 / 31.3 | 57.4 / 30.0 | 64.2 / 29.1, 70.2 / 3.4 | 54.6 / 8.8, 51.5 / 0.9 | A1, A2, A4, A6 fail in all 18 cells; A3 fails (pooled Zimtohrli lower bounds 16k e6 -0.145, 8k e0 -0.109, 8k e6 -0.134; near-gain clause passes); A5 passes; A7 fails in the three high-coupling cells; A8 fails 7 of 8 divergence stimuli; latency 160 / 80 samples (oracle 112) |
+| V1: Valin leakage step + coherence suppressor (c_dy), DTD removed | 38.4 | 10.8 | 25.8 | 26.4 | 25.5 | 16.8 | 18.8 | 11.7, 10.4 | 26.1, 26.3 | A1, A2, A4, A6 fail 18/18; A3 fails 16k e6; A7 fails 4 cells (16k d60); A8 fails; A5 passes. The Valin step starves an empty filter (needed a 0.1 bootstrap floor) |
+| V2: two-path filter (baseline step, no DTD, output guard) + far coherence at the filter's peak lag | 34.0 | 36.3 | 37.3 | 19.6 | 15.6 | 17.9 | 18.1 | 37.9, 38.3 | 16.5, 16.5 | A1-A4, A6, A8 fail (A3 all 4 pools); A5, A7 pass; no divergence window above 0 dB |
+| V3: two-path + V1 suppressor + filter-independent delay estimate and matched-frame far coherence, floor 0.001 (mode 1), 8k step 0.6/0.45 | 44.5 | 45.2 | 45.1 | 34.0 | 19.6 | 22.6 | 23.0 | 53.5, 62.7 | 20.1, 20.6 | A1-A4, A6, A8 fail (A3 lower bounds -0.08 to -0.51; A8 harmonic 16.9 and 19.6 dB < 20); A5, A7 pass; make test 15/15; state 179520 B; latency unchanged |
+
+Diagnostic after V3 (exploratory, not counted; a scratch copy of the harness with the microphone-noise level as a parameter, frozen file untouched; 2 instances). The oracle writes exact zeros (98.8 % of samples) while the far end is active, so it removes the -65 dBFS microphone noise as well as the echo. V3's far-only output is the microphone noise less 8-14 dB with the noise's spectral tilt; a noise-free run of the same stream gives exact zeros from both libraries. With the noise at -80 or -95 dBFS, V3's steady ERLE equals the oracle's at 16 kHz (58.0-58.4 against 58.3-58.4) and 8 kHz d20 closes to 1.5 dB. The baseline barely moves (35-36 at -65 and 38-39 at -95 dB, 16 kHz), so its gap is echo. **At 16 kHz the A1 gap of V3 is noise passthrough, not echo.** Real gaps that remain: the 8 kHz linear filter at d >= 60 ms (24-26 dB against 51 noise-free), convergence (16k d100 0.62 s noise-free against 0-0.25 s), segment C after double talk (25 dB under the oracle noise-free), and an 11-15 dB echo leak in double talk at 8 kHz. The near speech is damaged less than by the oracle in double talk (-0.6 / -1.6 dB against -2.5 to -3.4).
+
+**Re-scored under amendment 2** (gated measures from the noise-free run; A3 with the echo-free microphone reference; steady ERLE oracle / candidate, dB, echo levels pooled):
+
+| Build | 16k d20 | 16k d60 | 16k d100 | 8k d20 | 8k d60 | 8k d100 | 8k d180 | 16k c0 / c+6 | 8k c0 / c+6 | Verdicts |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Row 0 `fd1d2bf` | 58.2 / 50.0 | 58.2 / 50.6 | 58.2 / 49.2 | 56.8 / 33.4 | 56.4 / 31.2 | 57.8 / 31.7 | 57.4 / 30.9 | 64.2 / 29.2, 70.2 / 3.3 | 54.7 / 8.8, 51.6 / 0.9 | A1, A2, A4, A6 fail 18/18; A3 fails 3 pools (16k e6 -0.153); A7 fails 3 coupling cells; A8 fails; A5 passes |
+| V1 | 58.2 / 41.6 | 58.2 / 11.8 | 58.2 / 25.2 | 56.8 / 27.1 | 56.4 / 26.5 | 57.8 / 17.4 | 57.4 / 20.0 | 64.2 / 12.0, 70.2 / 11.7 | 54.7 / 26.5, 51.6 / 26.4 | A1, A2, A4, A6 fail 18/18; A3 fails 16k e6 (-0.127); A7 fails 4 cells; A8 fails; A5 passes |
+| V2 | 58.2 / 38.3 | 58.2 / 38.4 | 58.2 / 40.6 | 56.8 / 21.8 | 56.4 / 16.5 | 57.8 / 17.9 | 57.4 / 20.0 | 64.2 / 38.3, 70.2 / 38.3 | 54.7 / 16.5, 51.6 / 16.5 | A1, A2, A4, A6 fail 18/18; A3 fails 4 pools; A8 fails; A5, A7 pass |
+| V3 | 58.2 / 58.2 | 58.2 / 58.2 | 58.2 / 58.2 | 56.8 / 56.2 | 56.4 / 25.6 | 57.8 / 32.2 | 57.4 / 32.8 | 64.2 / 63.6, 70.2 / 69.6 | 54.7 / 25.6, 51.6 / 25.9 | **A1 passes at 16 kHz and 8k d20**, fails 8k d >= 60 and the 8k coupling cells; A2 fails 18/18 (16k 0.25-0.5 s against 0-0.25; 8k 2.6-5.6 s); A3 fails 4 pools (lower bounds -0.095, -0.279, -0.360, -0.498); A4 fails (segment C 19 / 12.5 dB against 58); A6 fails (16k 1.1-3.6 s); A8 fails (harmonic 16k d20, d100 < 20 dB); A5, A7 pass |
+| V4: V3 + half-block lag resolution for the far coherence (F3) + background step raised to MU0 for 1 s after a 10 dB collapse (F5); F1, F2, F4 tried and dropped (exploratory) | 58.2 / 58.2 | 58.2 / 58.2 | 58.2 / 58.2 | 56.8 / 57.0 | 56.4 / 33.1 | 57.8 / 52.8 | 57.4 / 46.9 | 64.2 / 63.8, 70.2 / 69.6 | 54.7 / 33.1, 51.6 / 33.4 | A1 fails 8k d60, d100 (by 2 dB), d180 and the 8k coupling cells; A2 fails all (16k 0.25-0.5 s, 8k 0.5-2.5 s); A3 fails 4 pools (-0.081, -0.280, -0.399, -0.489); A4 fails all (C 12-34 dB); A6 fails 16/18; A8 fails only 16k d20 harmonic (17.1 dB); A5, A7 pass; make test 15/15; state 181080 B. Diagnostic: during double talk the background diverges (-13 dB) and the single-block output guard zeroes the foreground, so the foreground is empty at the end of B and the reset rule (needs Sf < Sd) can no longer fire |
+| V5: V4 + output guard that bypasses a bad block without touching the foreground (Wf changes only after 8 blocks of Sf > 2 Sd, and only to a background with Sd > 4 Sb) + start-up suppression until the first lag is accepted (+0.25 s); G2, F1, the full lost-lock clause and the duration-based tracker threshold tried and dropped (exploratory) | 58.2 / 58.2 | 58.2 / 58.2 | 58.2 / 58.2 | 56.8 / 57.6 | 56.4 / 57.8 | 57.8 / 57.5 | 57.4 / 57.6 | 64.2 / 63.9, 70.2 / 69.6 | 54.7 / 61.5, 51.6 / 61.7 | **A1, A5, A7, A8 pass.** A2 fails 14 cells (d >= 60 ms: 0.50-0.75 s against 0.25-0.50); A3 fails the two e6 pools (lower bounds -0.083 at 16 kHz, -0.125 at 8 kHz; echo leak in B 47 dB against 58; near-speech gain -1.0 to -2.8 dB against -2.8 to -5.8); A4 fails 12 cells (segment C 21-55 dB against 56-70, worst with echo 0 dB); A6 fails 6 cells (8 kHz d60 never recovers in E: 25.8 dB against 51); make test 15/15; state 181092 B; latency unchanged. The delay estimate jumps about 100 times during the 6 s of double talk |
+| V6: V5 + lag hysteresis (a new lag must win 12 blocks and by 0.05) + start-up suppression held until the foreground first cancels 10 dB; Wf-anchored lag, copy guard F1 and over-subtraction 2.0/3.0 tried and dropped (exploratory) | 58.2 / 58.2 | 58.2 / 58.2 | 58.2 / 58.2 | 56.8 / 57.6 | 56.4 / 57.8 | 57.8 / 57.5 | 57.4 / 57.6 | as V5 | as V5 | **A1, A5, A6, A7, A8 pass.** A2 fails 14 cells (16k d >= 60 ms 0.50 s against 0.25; 8k 0.38-0.62 against 0.25-0.50); A3 fails the e6 pools (-0.075, -0.090; echo leak in B 47 dB against 58; near gain -0.8 to -2.5 dB); A4 fails 11 cells (segment C after double talk with echo 0 dB: 24-33 dB against 58); lag flips in 8k d60 fell from 121-191 to 4-8; 8k d60 E 58.2 dB (oracle 51.3); make test 15/15; state 181108 B |
+| V7: V6 + far-driven residual-echo estimate (beta = See / Sxa learned in echo-dominated far-only blocks, g_res with os_res 1.0); start-up cap 0.01, longer gate and a coherence double-talk freeze tried and dropped (exploratory) | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | No gain: A1, A5-A8 pass; A2 same 14 cells; A3 e6 lower bounds -0.104 (16k, worse) and -0.090; A4 same 11 cells (C +1 to +5 dB, still 28-37 against 58). Diagnosis: (A2) a wrong lag is accepted at start-up and held 0.5-0.75 s by the hysteresis, and under it the near-speech exemption skips the start-up cap in 24-40 % of blocks; (A4) the background diverges in double talk (-3 to -18 dB) and is still copied into the foreground 4-9 times, so the foreground ends B at about 0 dB |
+| V8: V6 + no near-speech exemption while the start-up gate is on (half-duplex until the first convergence); lag hysteresis off during start-up and a residual-echo-controlled background step (Valin, MU_LO_FRAC 0.1 and 0.05) tried and dropped (exploratory: the step control cost 7-21 dB of 8 kHz steady ERLE) | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | as V6 | **A1, A2, A5, A6, A7, A8 pass** (convergence 0.00 s at 16 kHz, 0.00-0.25 s at 8 kHz). A3 fails the e6 pools (-0.075, -0.090, as V6); A4 fails the same 11 cells (segment C 24-43 dB against 58); latency, state and host time as V6; make test 15/15 |
+| V9: V8 + per-bin echo-dominance gain from a learned echo-path power gain H2 = Sdd / Sxa (g_ed = clamp((r - kappa) / kappa, 0, 1), r = Sdd / (H2 Sxa), kappa 4; kappa 2 and a 3-block far power tried) | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | A1, A2, A5-A8 pass; A4 fails 7 cells (was 11; segment C +8 to +16 dB, e.g. 16k d60 e0 24.0 -> 35.0, 8k d180 e0 24.0 -> 40.3); **A3 fails all 4 pools** (lower bounds -0.282, -0.328, -0.268, -0.287): the test also mutes near-speech bins in double talk, since with this ramp a bin passes in full only when the mic exceeds 8x the predicted echo; near gain -2.6 to -6.0 dB (within the clause) |
+| V10: V9 with the echo-dominance gain applied only in echo-only blocks (under 10 % of the predicted-echo bins more than 6 dB above the prediction; kappa 2); a double-talk detector from the same model freezing copies and slowing the background (F_DT 0.2, 0.3) tried and dropped (cost segment C 7-11 dB at 8 kHz) | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | as V8 | A1, A2, A5-A8 pass; A4 fails 8 cells (segment C 31-58 dB against 58-70); A3 fails all 4 pools: e0 nearly back (-0.079, -0.105), e6 not (-0.265, -0.219; V8 -0.075, -0.090). With the near speaker 6 dB below the echo, 26-65 % of double-talk blocks classify as echo-only, so near speech is muted there |
+
+**Round result (2026-12-03): NEGATIVE, 10 of 12 variants used; the maintainer chose V8 as the candidate (`src/aec.c` from this commit on).** No variant passes A1-A10. V8 passes A1, A2 and A5-A10 and fails two criteria, which are put to the maintainer as named deviations:
+- **A3 (double talk), e6 pools only:** lower bounds of the Zimtohrli delta vs the oracle -0.075 (16 kHz) and -0.090 (8 kHz) against -0.05; the e0 pools pass (+0.12, +0.04). V8 keeps more of the near speaker than the oracle (near-speech gain -0.8 to -2.5 dB against -2.8 to -5.8) but leaks more echo in double talk (47 dB against 58).
+- **A4 (recovery after double talk):** segment C 24-43 dB against 58 in 11 cells; the oracle mutes at once at the end of double talk.
+V9 and V10 showed the two criteria trade against each other on this design: faster muting after double talk (A4) mutes near speech in double talk (A3).
+Gates of V8 (`gates/REPORT.md` in the round scratch): A8 unit test `test_aec_divergence_harmonic` added (V8 worst window -35.8 dB, steady ERLE 57.2 dB; fails on the baseline and on the baseline with step 0.8). A9: unit tests pass on host, under ASan+UBSan and under `qemu-mipsel -cpu XBurstR2`; ABI check 19 symbols; defect sweep clean at 8 and 16 kHz (call sizes 1/2/4 frames bit-identical, silence, full scale, 100 create/free, sub-10 ms calls leave the remainder untouched as in the baseline, in-place with word 0x8 = near); after a full-scale burst V8 recovers to a fresh instance's ERLE (the baseline stayed at 32-38 dB). A10 (MIPS, stripped, each tree's own Makefile; candidate / oracle): `.data + .bss` 180 / 332; AEC heap 203752 / 328608 (0.62); `aec_process` stack 5192 / 17696 (0.29) after moving the block scratch arrays into the state (a refactor verified bit-identical on the full grid and on raw output hashes at 1/2/4 frames, x86 and MIPS; before it, 24304 B failed F3); `.text` 40583 / 74406 (0.545); P1 cycles per frame 1,802,986 / 2,362,603 at 16 kHz (0.76) and 901,851 / 1,189,751 at 8 kHz (0.76); P3 repeat runs byte-identical. Latency unchanged (160 / 80 samples). The TCD test half (FG, ML), H3 and H4 stay sealed until the maintainer decides on the deviations.
+
+**Test half (FG, ML), scored once (2026-12-03, V8 `19f87dd` against the oracle, harness `b7cb7cfc5e359e7d0ac222d02030721b391655b7f98bdb8fef5130983a5d90b9` with `--seed-offset 1000`; default 0 verified byte-identical to the development run). The AEC test half is now SPENT.**
+- A1, A2, A3, A5, A6, A7, A8 pass; **A4 fails 4 cells** (segment C after double talk, V8 / oracle: 16k d100 e0 40.0 / 53.6, 8k d100 e0 28.2 / 46.6, 8k d100 e6 34.8 / 47.8, 8k d180 e0 27.0 / 46.6 dB), within the accepted A4 deviation.
+- A3 pooled lower bounds (test / development): 16k e0 +0.034 / +0.119, 16k e6 -0.036 / -0.075, 8k e0 +0.026 / +0.044, 8k e6 -0.045 / -0.090: the accepted A3 deviation does not recur on the test half.
+- Steady ERLE 57.4-58.8 dB in every cell (oracle 45.8-58.5); convergence 0-0.25 s; reconvergence 0.25-0.75 s; near-speech gain -0.9 to -2.6 dB (oracle -2.8 to -6.0); segment D level change 0.00 dB; segment E ERLE at or above the oracle everywhere.
+Next: H3 and H4 under H-A1-H-A3 (§3e), once each.
+
+**H3 and H4, scored once (2026-12-03, V8 `19f87dd` against the oracle, `scripts/score_holdout_aec.py` at `a00b559`, 800 pairs per set, 560 s). H3 and H4 are now SPENT for the AEC. Result: V8 FAILS H-A1.**
+- Noise level of the far-end single-talk microphone clips (printed before scoring; per-clip 10th-percentile 20 ms level, median over clips): H3 -45.9 dBFS, H4 -39.7 dBFS (per-clip median level -34.2 / -27.2). Far noisier than the harness's -65 dBFS.
+- **H-A1 (H3, 16 kHz, AECMOS, V8 - oracle, mean [95 % CI]): FAIL in all four clauses.** Far-end single talk echo -0.193 [-0.290, -0.094]; double talk echo -0.384 [-0.481, -0.285]; double talk other -0.654 [-0.753, -0.553]; near-end single talk other -1.093 [-1.238, -0.948] (oracle 4.10, V8 3.01).
+- **H-A2 (far-end single-talk median ERLE): PASS** at 16 kHz (29.8 against 13.3 dB) and 8 kHz (29.7 against 15.4 dB).
+- Report-only: H3 8 kHz AECMOS deltas -0.37 / -0.26 / -0.66 / -1.01 (same order). H4 16 kHz vs the oracle: far-end echo +0.275 [+0.183, +0.369], ERLE 30.0 against 8.9 dB; double talk echo -0.336, other -0.718; near-end other -0.426. H4 8 kHz: far-end echo +0.031, double talk -0.341 / -0.619, near-end other -0.329. H4 48 / 32 kHz (V8 only, fullband AECMOS): far-end echo 3.78 / 3.46, double talk echo 3.02 / 3.03 and other 2.77 / 2.85, near-end other 3.66 / 3.57; ERLE 30.1 dB at both rates.
+- **Cause of the near-end loss, found after scoring (diagnosis on the now-spent H3; no constant changed): a V8 defect, architecture doc §4.6 item 16.** The loopback of the near-end single-talk clips is not silent (median about 32 dB above 1 LSB, so every 4 ms block counts as far-active), there is no echo, so V8's half-duplex start-up gate never releases and caps the near speaker at -30 dB. Six clips: oracle output within 0.3 dB of the microphone, V8 0 to -31 dB, V8 with a zeroed loopback 0.0 dB. The harness could not show this: its near-only segments and the silent-far stream have a digitally silent far end. **The harness gap** (no low-level loopback without echo) **must be closed in the next AEC rule**, together with background noise at real levels.
+- Decision follows the rule: the failure is reported; a fix needs fresh held-out data (the other AEC Challenge blind sets, ICASSP 2021 and ICASSP 2023, are unused by this project). V8 is not a release candidate.
+
+### AEC round 2 (§3i), row 0 (not counted)
+Harness `--round2` (§3i amendment 1), full grid, oracle `475278e`. Row 0 = `fde2665` (defect 16 fixed); V8 `19f87dd` for reference.
+
+| Criterion | Row 0 `fde2665` | V8 `19f87dd` |
+|---|---|---|
+| A1 | FAIL, one cell: 16k-d60-e6-c6 65.9 vs 70.5 dB | pass |
+| A2 | FAIL: 8k-d100-e0/e6, 0.75 s vs 0.25 s | pass |
+| A3 | FAIL at e6: lower bounds -0.34 (16 kHz), -0.35 (8 kHz); e0 passes | FAIL: e6 -0.35 / -0.42, 8 kHz e0 -0.075 |
+| A4 | FAIL in 10 cells (worst 8k-d180-e0 22.2 vs 48.3 dB) | FAIL in the same 10 cells |
+| A5 | pass (level -0.00 to -0.03 dB) | FAIL: every 8 kHz cell, 16k-d20 (-0.87 to -1.7 dB) |
+| A6 | FAIL in 12 cells (reconvergence, E ERLE) | pass |
+| A7, A8 | pass | pass |
+| A11 | FAIL: levels to -1.47 dB (music), -0.73 dB (speech); Zimtohrli mean delta -0.38 (16 kHz), -0.30 (8 kHz) | FAIL: -30.6 dB on pink, -11 to -14 dB on speech |
+| A12 | pass (at the 39 dB cap) | pass (at the cap) |
+| A13 | FAIL. H3 16 kHz H-A1 lower bounds: st echo -0.38, dt echo -0.71, dt other -0.25, nst other -0.57. H-A2 median ERLE 7.0 vs 13.3 dB (16 kHz), 9.5 vs 15.4 dB (8 kHz). H4 at 16 kHz: dt echo -0.58, dt other -0.34; ERLE 5.2 vs 8.9 dB | (see §6 H3/H4 result; its H-A2 pass came from defect 16) |
+| A14 | pass: median -0.03 dB, 1 of 200 clips below -3 dB | FAIL: median -25.3 dB |
+| A9, A10 | pass: host, ASan+UBSan, qemu XBurstR2 15/15, ABI; heap 203 800 B vs 328 608, stack 5 216 vs 17 696 B, cycles 0.76 x the oracle | (§6) |
+
+Report-only AECMOS at 16 kHz (oracle / row 0 / V8): segment B echo 4.24 / 3.80 / 3.80, other 1.62 / 1.83 / 1.79; no-echo speech other 3.12 / 1.99 / 1.53, music 3.12 / 2.67 / 1.87, pink 3.04 / 3.03 / 3.01.
+Reading: releasing the gate costs V8's start-up and reconvergence protection (A2, A6) and exposes the weak echo removal on real recordings (A13).
+The no-echo streams with an unrelated speech or music loopback still lose near-speech quality (A11).
+
+### AEC round 2, variant 1 (counted 1 of 12): `add2ff9`, scored once
+Development steps before it (not scored on the full grid, subsets only, ledger in the round's work directory): V1 `fe50acd` (robust gradient,
+stable step normalisation §4.6 item 17, near/echo suppressor states, start-up coherence in place of the gate, lag-driven delay shift), V2 `27bbed3`
+(taps kept on delay shifts, §4.6 item 18), and `add2ff9` (partitioned-block frequency-domain Kalman filter as the single linear stage). Harness
+`--round2` (SHA-256 `c7fa8459...`), full grid, 8 instances, oracle `475278e`.
+
+| Criterion | Variant 1 `add2ff9` |
+|---|---|
+| A1 | pass; coupling cells 64.5 / 70.5 dB, equal to the oracle |
+| A2 | pass; worst 8k-d100 0.12 s (oracle 0.25 s) |
+| A3 | FAIL: Zimtohrli lower bounds 16k e0 -0.12, 16k e6 -0.28, 8k e0 -0.13, 8k e6 -0.30; near-speech gain passes in every cell |
+| A4 | FAIL in 8 cells, 3.1-5.8 dB below the oracle (16k-d100-e0; 8k-d60-e0/e6; 8k-d100-e0/e6; 8k-d180-e0; 16k-d60-e6-c0/c6) |
+| A5 | pass (level -0.00 to -0.02 dB) |
+| A6 | pass (reconvergence <= 0.50 s) |
+| A7, A8 | pass |
+| A11 | pass: level -0.00 to -0.07 dB; Zimtohrli mean delta +0.11 (16 kHz), +0.05 (8 kHz) |
+| A12 | pass (at the cap) |
+| A13 | FAIL. H3 16 kHz H-A1 lower bounds: st echo +0.03, dt echo -0.14, dt other -0.12, nst other -0.03. H-A2 median ERLE 8.7 vs 13.3 dB (16 kHz), 10.1 vs 15.4 dB (8 kHz). H4 at 16 kHz: st echo +0.41, dt echo +0.05, dt other -0.27, nst other +0.11; ERLE 7.3 vs 8.9 dB |
+| A14 | pass: median -0.00 dB, no clip below -1 dB (worst -0.3 dB) |
+| A9 | unit tests pass on the host, under ASan+UBSan and under qemu XBurstR2; ABI check passes; latency 160 / 80 samples. The defect sweep (call sizes, silence, full scale, create/free cycles) was not run |
+| A10 | FAIL on cycles: 1.07 x the oracle at 16 kHz, 1.07 x at 8 kHz (row 0 0.76 x). Heap 190 896 B vs 328 608 B, stack 5 208 B vs 17 696 B pass |
+
+Report-only AECMOS at 16 kHz (oracle / variant 1): segment A echo 4.34 / 4.57; segment B echo 4.24 / 4.11, other 1.62 / 1.70; segment D other 2.61 / 2.58.
+Reading: the Kalman stage fixes the synthetic convergence and path-change cells and the H4 echo, and keeps the near speaker on real recordings
+(A14, nst). Not yet: double talk on real recordings (A13) and on the harness (A3, A4), H3 ERLE (-4.6 dB against a -3 dB bound), and cycles.
+
+### AEC round 2, H-A2 re-scored under the capped far-coherent ERLE (§3i echo-measure study; scorer `dd7bf780...`; not new counted variants)
+All 300 far-end single-talk pairs of H3 (16, 8 kHz) and H4 (16 kHz). Under §3i A13, H4 at 16 kHz is gated (H-A1 and H-A2); the scorer's report-only tag follows §3e and does not apply to A13. Oracle median min(M2, 36) is 36.0 dB in every group (oracle
+at the cap on 190, 216, 183 of 300 clips), so the bound is a candidate median ≥ 33 dB. Candidate median (difference); mean per-file delta [95 % interval]:
+
+| Build | H3 16 kHz | H3 8 kHz | H4 16 kHz (gated by A13 in §3i; the scorer labels it report-only, after §3e) |
+|---|---|---|---|
+| row 0 `fde2665` | 17.97 (-18.0) FAIL; -11.3 [-12.5, -10.2] | 22.01 (-14.0) FAIL; -10.9 [-12.2, -9.7] | 19.34 (-16.7); -9.6 [-11.0, -8.2] |
+| variant 1 `add2ff9` | 34.95 (-1.1) pass; -4.8 [-5.8, -3.7] | 36.00 (0.0) pass; -4.7 [-6.0, -3.5] | 35.87 (-0.1); -2.3 [-3.5, -1.1] |
+| V8 `19f87dd` (reference) | 32.88 (-3.1) FAIL; +2.3 [+1.0, +3.7] | 36.00 (0.0) pass; +1.2 [+0.0, +2.4] | 33.44 (-2.6); +3.3 [+1.9, +4.8] |
+| `1f9ccdc` (development, exploratory) | 36.00 (0.0) pass; -4.4 [-5.4, -3.3] | 36.00 (0.0) pass; -5.1 [-6.4, -3.8] | 36.00 (0.0); -1.5 [-2.6, -0.3] |
+
+Whole-portion ERLE medians (report-only), oracle 13.3 / 15.4 / 8.9 dB; `1f9ccdc` 9.4 / 9.8 / 8.1. Variant 1's A13 verdict changes on H-A2 only (now
+pass); its other A13 failures stand. Reading: the median gate passes the current builds because half the clips sit at the cap for both libraries;
+on the clips below the cap the oracle still removes more far-coherent echo (mean delta -4 to -5 dB on H3), which is development work, not a pass.
+
+### AEC round 2, H-A1 re-scored under §3i amendment 3 (from the existing per-file results; no audio reprocessed; not new counted variants)
+Lower bounds (gate: st echo, dt combined, nst other ≥ -0.05; dt other ≥ -0.15). H-A2 for these builds is in the table above.
+
+| Build | Row | st echo | dt echo (reported) | dt other (guard) | dt combined mean [lb] | nst other | H-A1 |
+|---|---|---|---|---|---|---|---|
+| row 0 `fde2665` | H3 16 kHz | -0.377 | -0.713 | -0.249 | -0.401 [-0.449] | -0.568 | FAIL |
+| row 0 `fde2665` | H4 16 kHz | +0.072 | -0.583 | -0.338 | -0.377 [-0.428] | -0.057 | FAIL |
+| variant 1 `add2ff9` | H3 16 kHz | +0.032 | -0.136 | -0.115 | -0.079 [-0.112] | -0.028 | FAIL (combined) |
+| variant 1 `add2ff9` | H4 16 kHz | +0.408 | +0.046 | -0.270 | -0.042 [-0.077] | +0.105 | FAIL (combined, guard) |
+
+### AEC round 2, variant 2 (counted 2 of 12): `dd8813d`, scored once
+Development steps since variant 1 (subsets only, ledger in the round's work directory): step 4 `3dc091e` (cycles, §4.6 item 19), step 5 `1f9ccdc`
+(fast echo-share term, coherence smoothing), step 7 `4c5f44e` (per-bin overdrive at 16 kHz), `dd8813d` (§4.6 item 21, output-neutral); steps 6, 8, 9
+changed nothing. Harness `--round2` (SHA-256 `c7fa8459...`), full grid, 8 instances; scorer `0c178d3e...` (§3i amendments 1-3, capped M2); oracle `475278e`.
+
+| Criterion | Variant 2 `dd8813d` |
+|---|---|
+| A1 | pass; coupling cells 64.5 / 70.5 dB, equal to the oracle |
+| A2 | pass; worst 8k-d180 0.25 s (oracle 0.38 s) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.38, 16k e6 +0.04, 8k e0 +0.16, 8k e6 +0.04; near-speech gain -0.05 to -0.64 dB (oracle -2.7 to -5.8) |
+| A4 | FAIL in one cell: 16k-d60-e6-c6, 60.96 against 65.43 dB (-4.47); next worst 16k-d60-e6-c0 -2.56 passes (variant 1: 8 cells) |
+| A5 | pass (level -0.00 to -0.02 dB; silent far end -0.0000 dB) |
+| A6 | pass (reconvergence ≤ 0.50 s) |
+| A7, A8 | pass |
+| A11 | pass: level -0.00 to -0.05 dB; Zimtohrli mean delta +0.12 (16 kHz), +0.06 (8 kHz) |
+| A12 | pass (at the cap) |
+| A13 | FAIL on one clause. H3 16 kHz H-A1 pass: st echo lb +0.061, dt combined -0.009 [lb -0.039], dt other lb +0.014, nst other lb -0.022 (dt echo alone lb -0.085, reported). H4 16 kHz: st echo +0.482, dt combined +0.046 [lb +0.010], nst other +0.102, **dt other lb -0.282 against the -0.15 guard (mean -0.198)**. H-A2 pass at H3 16, H3 8 and H4 16 kHz (capped M2 medians 36.0 against 36.0; mean per-file delta -4.6, -5.1, -1.9 dB). Whole-portion ERLE (report-only) 8.9 / 9.8 / 7.6 against 13.3 / 15.4 / 8.9 dB |
+| A14 | pass: median -0.00 dB, 0 of 200 clips below -1 dB (worst -0.2; oracle -0.7) |
+| A9 | pass: unit tests 15/15 on the host, under ASan+UBSan and under qemu XBurstR2; ABI 19 symbols; latency 160 / 80. The defect sweep (run for the first time on a counted variant) shows only the inherited §4.6 item 20 (8 kHz recovery after a full-scale square far end, 22.8 against 28.7 dB) |
+| A10 | pass: cycles 0.779 x the oracle at 16 kHz, 0.772 x at 8 kHz; heap 208 512 B against 328 608 B, stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 2): segment A echo 4.34 / 4.55; segment B echo 4.24 / 4.41, other 1.62 / 1.79; segment D other 2.61 / 2.59;
+no-echo other pink 3.04 / 3.02, speech 3.12 / 3.17, music 3.12 / 3.09.
+Reading: passes everything except one harness double-talk ERLE cell (A4) and the H4 near-speech guard. On those H4 double-talk clips the oracle's
+linear filter does not cancel, so its output keeps both echo and near speech; ours removes the echo and loses near speech. Steps 8 and 9 found no
+signal feature that separates that near speech from residual echo, and every gain floor that keeps it fails A4 or the H3 echo gates.
+**Maintainer's decision (2026-12-04, after variant 2):** fix A4 in a further development step and score it as variant 3. If variant 3 fails
+only the H4 16 kHz near-speech guard of A13 (dt other lower bound ≥ -0.15), that failure is a named, accepted deviation, and variant 3 is scored once
+on H8 and H9. The deviation is stated with the held-out result; the guard stays in force on H8/H9 and its figure is reported there.
+
+### AEC round 2, variant 3 (counted 3 of 12): `4972962`, scored once
+Step 10 on top of variant 2: at 16 kHz the overdrive floor 2.5 → 2.9 and the far hang +0.25 s (fixes A4). Same harness, scorer and oracle as variant 2.
+A9's unit-test, sanitizer and footprint commands were not recorded for variant 2 and were reconstructed (ASan -O1 -fsanitize=address,undefined;
+qemu build -Os).
+
+| Criterion | Variant 3 `4972962` |
+|---|---|
+| A1, A2, A5-A8, A11, A12, A14 | pass, figures within ±0.03 of variant 2 (A14: median -0.00 dB, none below -1 dB) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.32, 16k e6 +0.05, 8k e0 +0.16, 8k e6 +0.04 |
+| A4 | pass: worst 16k-d60-e6-c6 63.00 against 65.43 (-2.43; variant 2 -4.47), then 16k-d60-e6-c0 -1.71, 8k-d60-e0 -1.27 |
+| A13 | FAIL on two clauses. H3 16 kHz: **dt combined -0.020 [lb -0.0503] against -0.05** (variant 2 -0.009 [-0.039]); st echo +0.067, dt other lb -0.022 (mean +0.034), nst other -0.021 pass. H4 16 kHz: **dt other lb -0.310 against the -0.15 guard** (mean -0.226); dt combined +0.037 [lb +0.001], st echo +0.474, nst other +0.072 pass. H-A2 pass in all three rows (capped M2 36.0 against 36.0; per-file delta -4.4, -5.1, -1.7 dB) |
+| A9 | pass: 15/15 host, ASan+UBSan, qemu XBurstR2; ABI 19/19; latency 160 / 80; sweep only the inherited §4.6 item 20 |
+| A10 | pass: cycles 0.778 / 0.772 x the oracle; heap 208 520 B against 328 608 B, stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 3): segment A echo 4.34 / 4.52; segment B echo 4.24 / 4.41, other 1.62 / 1.76; segment D other 2.61 / 2.59.
+Reading: the A4 fix cost H3 double talk 0.011 in the combined lower bound, enough to miss by 0.0003. The H3 miss is not the deviation accepted after
+variant 2, so variant 3 does not qualify for H8/H9 under that decision. Variants 2 and 3 sit on one trade line (harness recovery after double talk
+against real double-talk quality); steps 6-10 found no change that moves off it within the current suppressor.
+
+### AEC round 2, variant 4 (counted 4 of 12): `ac085b4`, scored once
+Step 11/12 on top of variant 3: a gated averaged second echo-path filter at 16 kHz (the output comes from the filter with the lower error; on the
+harness the linear double-talk ERLE rises from 12 to 24 dB), the 16 kHz overdrive floor 2.0, step 10's hang extension removed. Chosen among eight
+candidates on the full H3/H4 development sets (§3i amendment 4) by the largest minimum margin over the gated A13 clauses other than the H4 guard,
+a rule fixed before those results. Same harness, scorer and oracle as variants 2-3; every command recorded in the run's `COMMANDS.txt`.
+
+| Criterion | Variant 4 `ac085b4` |
+|---|---|
+| A1, A2, A5-A8, A11, A12, A14 | pass (A11 Zimtohrli +0.13 / +0.06; A14 median -0.00 dB, none below -1 dB) |
+| A3 | pass: Zimtohrli lower bounds 16k e0 +0.43, 16k e6 +0.09, 8k e0 +0.16, 8k e6 +0.04 |
+| A4 | pass: smallest margin 8k-d60-e0 +1.73 dB; 16k-d60-e6-c6 70.40 against 65.43 (variant 3: 63.00) |
+| A13 | FAIL on one clause: **H4 16 kHz dt other lb -0.239 against the -0.15 guard** (mean -0.155; variant 3 -0.310). Everything else passes. H3 16 kHz: st echo +0.054, dt combined -0.004 [lb -0.034], dt other +0.077, nst other -0.014 (dt echo alone -0.186, reported). H4 16 kHz: st echo +0.478, dt combined +0.051 [lb +0.014], nst other +0.196. H-A2: capped M2 medians 35.37 / 36.0 / 36.0 against 36.0 (H3 16, H3 8, H4 16 kHz); per-file delta -4.8, -5.1, -2.6 dB. Whole-portion ERLE (report-only) 8.7 / 9.8 / 7.5 against 13.3 / 15.4 / 8.9 dB |
+| A9 | pass: 15/15 host, ASan+UBSan, qemu XBurstR2; ABI 19/19; latency 160 / 80; sweep only §4.6 item 20 |
+| A10 | pass: cycles 0.907 x the oracle at 16 kHz, 0.778 x at 8 kHz; heap 244 648 B against 328 608 B (the second tap set is allocated at every rate), stack 5 176 B against 17 696 B |
+
+Report-only AECMOS at 16 kHz (oracle / variant 4): segment A echo 4.34 / 4.50; segment B echo 4.24 / 4.33, other 1.62 / 1.80; segment D other 2.61 / 2.59.
+Reading: the only failure is the H4 near-speech guard, the deviation named in the maintainer's decision after variant 2.
+**Maintainer's decision (2026-12-04, after variant 4):** variant 4 is the build that met the condition of the decision after variant 2 (fails only
+the H4 near-speech guard), so it is scored once on H8 (H-A4) and H9 (H-A5) with that named deviation. The guard's figure is reported on H8 and H9 as
+well. The scorer is first extended to read H8 and H9 and validated on synthetic data only, and that change is committed before any H8/H9 audio is processed.
+Scorer for H8/H9: `scripts/score_holdout_aec.py` SHA-256 `1f232073...7927` (`--sets H8,H9`; H8 like H3, H9 like H4; H9's enrolment clips skipped;
+H3/H4 reports byte-identical to the previous version). Validated on synthetic 16 and 48 kHz sets only: the oracle against itself passes with all
+lower bounds +0.0000, two runs give byte-identical results, an unprocessed microphone fails every gated clause.
+
+### AEC round 2, held-out result: variant 4 `ac085b4` on H8 and H9 (scored once, 2026-12-04; both sets now SPENT)
+Scorer `1f232073...7927` at `ffd1002`; the binaries of counted run 4; pinned processed hashes of H8 and H9 checked before the run; one run, no failures.
+H8: 500 pairs (dt 200, st 200, nst 100). H9: 800 pairs (dt 300, st 300, nst 200; 800 enrolment clips skipped).
+
+| Gate | Result |
+|---|---|
+| H-A4 H-A1 (H8, 16 kHz) | **PASS**: st echo +0.243 [lb +0.164]; dt combined +0.003 [lb -0.027]; dt other +0.147 [lb +0.093]; nst other -0.007 [lb -0.014] (dt echo alone -0.141, reported) |
+| H-A4 H-A2 (H8, 16 and 8 kHz) | **PASS**: capped M2 medians 36.0 against 36.0 at both rates (per-file delta -3.4 and -3.9 dB; whole-portion ERLE, report-only, 19.9 against 22.1 and 20.1 against 24.1 dB) |
+| H-A5 H-A1 (H9 resampled to 16 kHz) | FAIL on the near-speech guard only: **dt other -0.086 [lb -0.180] against -0.15** (the named deviation); st echo +0.713 [lb +0.580]; dt combined +0.115 [lb +0.079]; nst other +0.148 [lb +0.085]; dt echo +0.315 (reported) |
+| H-A5 H-A2 (H9, 16 kHz) | **PASS**: capped M2 median 36.0 against the oracle's 17.0 (+19.0 dB; per-file delta +2.3 dB; whole-portion ERLE 9.3 against 5.7 dB) |
+| Report-only | H9 8 kHz M2 36.0 against 36.0. H9 at 48 and 32 kHz (candidate only; the oracle writes uninitialised memory there): st echo DMOS 3.35 / 3.36, dt echo 3.30 / 3.39, dt other 3.16 / 3.11, nst other 3.22 / 3.13; M2 median 2.7 / 6.3 dB, whole-portion ERLE 1.2 / 1.5 dB |
+
+**Verdict.** Under the maintainer's decisions after variants 2 and 4, round 2 passes with one named deviation: the double-talk near-speech guard
+(dt other alone), which fails on H4 (development) and H9 (held-out) and passes on H3 and H8. On every other gated clause of H8 and H9 the build is
+at or above the oracle, and clearly above it on far-end echo (H8 +0.24, H9 +0.71 DMOS) and on H9's echo removal. With footprint (heap 245 KB against
+329 KB, stack 5 KB against 18 KB) and cycles (0.91 x at 16 kHz, 0.78 x at 8 kHz) it beats the oracle except on near speech in double talk on
+devices where the oracle's linear filter does not converge (H4, H9), where it trades near speech for echo removal.
+Known gap, report-only: at 48 and 32 kHz the build removes little echo on H9 (M2 median 2.7 / 6.3 dB). The oracle does not work at those rates at
+all (§4.6 item 15), so nothing ships worse, but those rates are not yet a quality claim.
+
+## 7. Known limits of the metrics
+ViSQOL's lattice model appears to have been trained on TCD-VoIP data; Zimtohrli compresses mild noise into 4.58–4.99, so −0.05 is
+tight on mild clips and loose on harsh ones (a scaled threshold is a question for the maintainer); human scores exist only for
+unprocessed degradations, so neither metric is validated on noise-suppression artifacts. The NS and AGC TCD-VoIP test halves are spent; the public held-out sets of §3e
+replace them for new "improved" claims. Camera recordings (quiet indoor, TV or conversation, road, with far-end speech) are a later,
+report-only check of the device itself (microphone, enclosure, codec gain, speaker-to-mic coupling). A short blind listening test
+(about 10 clips at policy 1: oracle, candidate, raw) per release candidate is the tie-breaker where the metrics might disagree with
+listeners. No per-clip human ratings of the public blind sets were found (only aggregate results in the challenge papers), so DNSMOS
+and AECMOS are not validated against listeners on these clips either.
+
+## 8. First footprint measurement (2026-12-03, candidate `1246fdb` vs oracle `475278e`, MIPS, each tree's own Makefile, stripped)
+Measured before any change, against the §3a rule as written above. Scripts: malloc interposer and painted-stack driver
+(makecontext, 512 KiB stack, 32-byte baseline subtracted) run under `qemu-mipsel`; kept in the session scratchpad, not the repo.
+
+| Item | Oracle | Candidate | Ratio | Rule |
+|---|---|---|---|---|
+| `.text` | 74406 | 28689 | 0.39 | F4 pass (§1 target ≤ 0.50 met) |
+| `.data` + `.bss` | 332 | 10136 | 30.5 | **F1 fail**: 9948 B of FFT tables in `src/fft.c` built at load into `.bss` |
+| Heap, NS (p1/p2, 8/16 kHz) | 27156 | 7756 | 0.29 | F2 pass |
+| Heap, AGC 16 kHz (10/0) | 668 | 84 | 0.13 | F2 pass |
+| Heap, AEC 16 / 8 kHz | 328608 | 135608 / 139276 | 0.41 / 0.42 | F2 pass |
+| Stack, `ns_process` | 5224 | 3556 | 0.68 | F3 pass |
+| Stack, `agc_process` | 292 | 1192 | 4.08 | **F3 fail** (`int32_t gains[AGC_CHUNK]` and its callees) |
+| Stack, `aec_process` | 17696 | 12340 | 0.70 | F3 pass |
+
+No process call allocates; every instance frees to zero. `-fstack-usage` call chains agree with the painted stack within about 70 B.
+Total RAM for one NS instance (static + heap + stack) is 15448 B against the oracle's 32712 B, so the two failures are per-item
+regressions, not a net increase. Oracle defect noted (not ours to fix): its `.so` omits `libm` from NEEDED (`-lm` before the
+objects with `--as-needed`), so `dlopen` fails unless libm is already loaded.
+
+### 8a. After the fixes (candidate with the FFT tables in `.rodata` and the AGC scratch array removed, same method)
+
+| Item | Oracle | Candidate before | Candidate after | Ratio after | Rule |
+|---|---|---|---|---|---|
+| `.text` (`size`) | 74406 | 28689 | 37216 | 0.50 | F4 pass (the tables moved to read-only data; the §1 target is met only to rounding, 0.5002) |
+| `.data` + `.bss` | 332 | 10136 | 176 (data 160, bss 16) | 0.53 | **F1 pass** |
+| Heap, NS | 27156 | 7756 | 7756 | 0.29 | F2 pass |
+| Heap, AGC 16 kHz (10/0) | 668 | 84 | 84 | 0.13 | F2 pass |
+| Heap, AEC 16 / 8 kHz | 328608 | 135608 / 139276 | 135608 / 139276 | 0.41 / 0.42 | F2 pass |
+| Stack, `ns_process` | 5224 | 3556 | 3548 | 0.68 | F3 pass |
+| Stack, `agc_process` | 292 | 1192 | 176 | 0.60 | **F3 pass** |
+| Stack, `aec_process` | 17696 | 12340 | 12332 | 0.70 | F3 pass |
+
+Stripped file 30444 -> 38984 B (oracle 76360 B). Output is bit-identical to before the fixes (NS, AEC and AGC hashes, host, sanitizers and MIPS/QEMU); see
+`modern_replacement_architecture.md` section 4.6 items 4 and 5. With these fixes F1-F4 all hold.
+
+### 8b. Final footprint and first performance scoring (candidate `136a845` vs oracle `475278e`, MIPS, same methods)
+The inverse FFT imaginary twiddle table was dropped (derived from the forward one by multiplying by +-1.0f; output bit-identical,
+hash `96d1552031a814e6` on x86 -O2, x86 ASan+UBSan and MIPS/QEMU, as before). Footprint:
+
+| Item | Oracle | Candidate (8a) | Candidate final | Ratio final | Rule |
+|---|---|---|---|---|---|
+| `.text` (`size`) | 74406 | 37216 | 35216 | 0.473 | F4 pass, §1 target (<= 0.50) met with margin |
+| `.data` + `.bss` | 332 | 176 | 176 | 0.53 | F1 pass |
+| Stripped `.so` file | 76360 | 38984 | 36984 | 0.48 | |
+| Heap NS / AGC / AEC 16k / AEC 8k | 27156 / 668 / 328608 / 328608 | unchanged | 7756 / 84 / 135608 / 139276 | 0.29 / 0.13 / 0.41 / 0.42 | F2 pass |
+| Stack `ns_process` / `agc_process` / `aec_process` | 5224 / 292 / 17696 | 3548 / 176 / 12332 | 3576 / 176 / 12352 | 0.68 / 0.60 / 0.70 | F3 pass |
+
+(`.text` was 35168 for the FFT change alone; the zero-initialised `gain` array in `ns.c`, added to silence a
+`-Wmaybe-uninitialized` false positive, adds 48 B.)
+
+Performance, §3b method: estimated cycles per 10 ms frame (3.70 FP / 1.35 other), driver and patched howvec as in the deviation note,
+NS policy 1, AGC 10/0 mode 2, AEC with a delayed near-end copy, HPF 300 Hz. XB2 = weights 1/0.66 and 1/0.71 (report-only). %CPU at
+1392 MHz and 100 frames/s (context only). The oracle numbers are from the same oracle build as the first run (unchanged binary).
+
+| Module | Rate | Oracle est. cyc/frame | Candidate | Ratio | P1 | XB2 ratio | %CPU oracle | %CPU candidate |
+|---|---|---|---|---|---|---|---|---|
+| NS | 16k | 356,733 | 159,456 | 2.24 | pass | 2.42 | 2.56 | 1.15 |
+| NS | 8k | 176,061 | 77,030 | 2.29 | pass | 2.46 | 1.26 | 0.55 |
+| AGC | 16k | 17,914 | 9,818 | 1.82 | pass | 1.82 | 0.13 | 0.07 |
+| AGC | 8k | 12,611 | 6,362 | 1.98 | pass | 1.98 | 0.09 | 0.05 |
+| AEC | 16k | 2,362,603 | 1,003,639 | 2.35 | pass | 2.08 | 16.97 | 7.21 |
+| AEC | 8k | 1,189,751 | 501,504 | 2.37 | pass | 2.11 | 8.55 | 3.60 |
+| HPF | 16k | 18,220 | 14,688 | 1.24 | pass | 1.33 | 0.13 | 0.11 |
+| HPF | 8k | 9,140 | 7,388 | 1.24 | pass | 1.32 | 0.07 | 0.05 |
+
+- **P1** pass: all 8 rows candidate <= oracle (smallest margin: HPF, 1.24x).
+- **P2** pass: NS oracle / candidate = 2.24 at 16 kHz and 2.29 at 8 kHz (>= 2.0).
+- **P3** pass: all 32 repeat pairs (16 per library, plus a further full candidate repeat) give byte-identical howvec logs.
+- The FFT-negation change cost NS about +1.5% and AEC about +1.3% estimated cycles (NS 16k 156,497 before, 158,847 after; the `gain`
+  initialisation adds about 0.4% more).
+
+**HPF, explained.** HPF estimates 1.24x faster in the candidate although `hpf.c`'s filter design is the same. The sources are not
+identical: the candidate's `hpf.c` (17 lines changed since the oracle) calls a new `biquad_process_block_i16`, which keeps the
+coefficients and state in registers across the block and clamps inline. The oracle's `audio_process_hpf_process` calls the
+per-sample `biquad_process` through a function call for each sample, with the coefficient and state loads and stores and the
+call/return overhead every time. Raw instructions per frame: 8199 (oracle) vs 6140 (candidate) at 16 kHz (160 samples, 51.2 vs 38.4
+per sample), 4119 vs 3100 at 8 kHz (80 samples). Disassembly of both `audio_process_hpf_process` functions confirms the per-sample
+`bal` in the oracle and a tail call into the block function in the candidate. Report-only; no rule depends on it.
+
+## 9. Held-out scoring, release candidate G3 (2026-12-03, candidate `5f54018`, oracle `475278e`)
+H1, H2 and H5 (section 3e) scored once, NS only, policy 1 gated, policy 2 report-only. H3 and H4 were not processed. Script `scripts/score_holdout.py`
+(committed before the sealed data was read, `999de48`); host builds `scripts/build_host_libs.sh` (gcc -O2, each commit's own Makefile source list, the
+MIPS-only `*_mips.c` files emptied, the documented oracle stub; libraries named `lib_475278e.so` and `lib_5f54018.so`); driver `scripts/ns_driver.c`
+(80-sample calls at 8 kHz, 160 at 16/32/48 kHz as one band with the real rate in set_config, as libimp). Delay advanced by the known 96 samples
+(48 at 8 kHz); bootstrap 10 000 resamples over files, seed 20261203. `fetch_holdout.py --check` reported H1-H5 and the models ok before scoring.
+Every cell is candidate minus oracle, mean [95% bootstrap interval].
+
+**Validation before the sealed data (D1, same script, 400 clips, 3200 jobs).** Oracle Zimtohrli scores equal the earlier scoring bit for bit
+(8-file smoke test: maximum difference 0.0). Policy 1 overall: 16 kHz +0.0162 [+0.0087, +0.0239], 8 kHz +0.0177 [+0.0082, +0.0272], equal to the
+G3 row of section 6 (+0.0162 / +0.0177). B1 pass (min noise-type lower bound -0.047 / -0.045 as in section 6; 0 failures), B3 worst -0.170 / -0.253 (0 files
+at or below -0.30). Report-only on D1 equal section 6 too: ViSQOL +0.009 / +0.008, PESQ +0.004 / -0.006, DNSMOS SIG -0.049 / -0.057, BAK -0.017 / -0.033, OVRL -0.011 / -0.022.
+Lag 96 (16/32/48 kHz) and 48 (8 kHz) on 400 of 400 files, both libraries, none flagged.
+
+### 9a. H-N1: H5 (VoiceBank+DEMAND test, 824 clips, five DEMAND noises, SNR 2.5-17.5 dB), Zimtohrli, policy 1: **FAIL at all four rates (B3)**
+| Rate | SNR 2.5 (n 207) | 7.5 (n 206) | 12.5 (n 207) | 17.5 (n 204) | Overall | B1 | B3 worst (files below -0.30) | H-N1 |
+|---|---|---|---|---|---|---|---|---|
+| 48 kHz | +0.0497 [+0.0371,+0.0646] | +0.0472 [+0.0356,+0.0591] | +0.0408 [+0.0247,+0.0592] | +0.0451 [+0.0267,+0.0638] | +0.0457 [+0.0381,+0.0536] | pass | p257_158 (office, 7.5 dB) -0.3134 (1) | **FAIL** |
+| 32 kHz | +0.0405 [+0.0306,+0.0507] | +0.0443 [+0.0323,+0.0562] | +0.0441 [+0.0289,+0.0616] | +0.0662 [+0.0483,+0.0857] | +0.0487 [+0.0414,+0.0564] | pass | p257_158 (office, 7.5 dB) -0.4212 (1) | **FAIL** |
+| 16 kHz | +0.0317 [+0.0218,+0.0414] | +0.0468 [+0.0372,+0.0563] | +0.0546 [+0.0336,+0.0813] | +0.0621 [+0.0444,+0.0799] | +0.0488 [+0.0409,+0.0573] | pass | p257_115 (office, 17.5 dB) -0.3119 (2) | **FAIL** |
+| 8 kHz | +0.0357 [+0.0211,+0.0504] | +0.0427 [+0.0318,+0.0536] | +0.0353 [+0.0213,+0.0498] | +0.0698 [+0.0542,+0.0856] | +0.0458 [+0.0386,+0.0528] | pass | p232_214 (bus, 12.5 dB) -0.4016 (1) | **FAIL** |
+
+Raw / oracle / candidate means: 48 kHz 2.473 / 2.570 / 2.616; 32 kHz 2.480 / 2.613 / 2.662; 16 kHz 2.714 / 2.963 / 3.011; 8 kHz 3.150 / 3.357 / 3.402.
+B1 passes in every SNR group at every rate (lowest lower bound +0.0211); B3 alone fails. The five files at or below -0.30 (policy 1) are
+p257_158 (-0.313 at 48 kHz, -0.421 at 32 kHz; oracle 3.226 / 3.344, candidate 2.913 / 2.923), p232_190 (psquare, 2.5 dB, 16 kHz, -0.306),
+p257_115 (office, 17.5 dB, 16 kHz, -0.312) and p232_214 (bus, 12.5 dB, 8 kHz, -0.402). Next worst per rate: -0.269 (48 kHz), -0.273 (32 kHz), -0.248 (16 kHz),
+-0.286 (8 kHz). Files below -0.05: 105, 87, 91, 121 of 824. By noise (48 kHz, not a rule): bus +0.103, office +0.087, cafe +0.032, psquare +0.026, living -0.019 [-0.029,-0.008].
+No lag problem: oracle and candidate lag 96 (16/32/48 kHz) and 48 (8 kHz) on 824 of 824 files at both policies, none flagged, no output equal to its input.
+The failures are single-file outliers (B3 is a one-file rule); the means and every SNR-group interval are well above the B1 line.
+
+### 9b. H-N2: DNSMOS P.835 at 16 kHz, policy 1: **PASS in every group**
+| Group | n | SIG oracle / cand | SIG delta [95% CI] | OVRL oracle / cand | OVRL delta [95% CI] | BAK delta [95% CI] (report-only) | H-N2 |
+|---|---|---|---|---|---|---|---|
+| H1 (DNS 2020/21 dev test, real recordings) | 448 | 2.952 / 2.939 | -0.0128 [-0.0320,+0.0055] | 2.259 / 2.234 | -0.0243 [-0.0379,-0.0108] | -0.0780 [-0.1009,-0.0544] | PASS |
+| H2 V2 | 700 | 3.101 / 3.108 | +0.0078 [-0.0046,+0.0196] | 2.453 / 2.438 | -0.0153 [-0.0253,-0.0056] | -0.0739 [-0.0912,-0.0570] | PASS |
+| H2 V3 | 600 | 3.149 / 3.146 | -0.0025 [-0.0131,+0.0084] | 2.443 / 2.427 | -0.0162 [-0.0253,-0.0075] | -0.0504 [-0.0654,-0.0358] | PASS |
+| H2 emotional | 600 | 3.139 / 3.132 | -0.0062 [-0.0190,+0.0060] | 2.454 / 2.423 | -0.0312 [-0.0418,-0.0208] | -0.0948 [-0.1142,-0.0759] | PASS |
+| H2 mouse-click | 99 | 3.292 / 3.290 | -0.0015 [-0.0174,+0.0139] | 2.734 / 2.712 | -0.0225 [-0.0399,-0.0058] | -0.0570 [-0.0823,-0.0330] | PASS |
+| H1 + H2 pooled (1999 + 448 = 2447 files) | 2447 | 3.102 / 3.100 | -0.0023 [-0.0088,+0.0039] | 2.427 / 2.405 | -0.0213 [-0.0266,-0.0163] | -0.0733 [-0.0822,-0.0644] | not a rule |
+
+Lower bounds: SIG -0.0320 (H1, the lowest) to -0.0046; OVRL -0.0418 (emotional, the lowest) to -0.0253, all above -0.05 but the OVRL margins are 0.008-0.025.
+The candidate is below the oracle on OVRL in every group (all intervals exclude 0) and on BAK by 0.05-0.09 (its noise attenuation is lower than the oracle's); BAK is not a rule.
+Worst files (OVRL, policy 1): H1 Piano_near_fileid_10 -0.845, Car_near_fileid_10 -0.598; H2 laughter_2_desktop -0.806, fan_near_11 -0.774, fan_far_sad_2 -0.742 (SIG: H2 Laptop_Fan -1.459, H1 Guitar_far_6 -1.271, H1 doorshutting_near_yelling_11 -1.163).
+Lag 96 on 448 of 448 (H1) and 1999 of 1999 (H2) files, both libraries; none flagged.
+
+### 9c. H-N3 ("improved" claim)
+| Rate | H5 Zimtohrli overall lower bound | > 0 | 16 kHz: H1+H2 OVRL lower bound | > 0 | "improved" |
+|---|---|---|---|---|---|
+| 48 kHz | +0.0381 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+| 32 kHz | +0.0414 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+| 16 kHz | +0.0409 | yes | -0.0266 | **no** | **no** (OVRL lower bound -0.0266, the pooled OVRL delta is -0.0213) |
+| 8 kHz | +0.0386 | yes | n/a | n/a | yes by H-N3 alone, but H-N1 FAILS |
+The Zimtohrli and the DNSMOS results point in opposite directions at 16 kHz: Zimtohrli on clean-referenced H5 says better by +0.049, DNSMOS OVRL on real unreferenced recordings says slightly worse
+by -0.021. At 16 kHz, where both are measured, the candidate is therefore not shown to be improved; the claim would be "equivalent" under B2's wording.
+
+### 9d. Report-only
+H5 policy 1, 16 kHz (n 824): ViSQOL +0.0348 [+0.0188,+0.0504] (oracle 2.232, candidate 2.267; worst p257_243 -0.740, p257_192 -0.701); PESQ wb **-0.0552** [-0.0691,-0.0415]
+(2.361 / 2.306; the only measure that moves against the candidate on H5); DNSMOS SIG +0.0212 [+0.0081,+0.0333], BAK +0.0133 [+0.0010,+0.0252], OVRL +0.0389 [+0.0288,+0.0486].
+H5 policy 1, 8 kHz: ViSQOL +0.0989 [+0.0844,+0.1134] (2.753 / 2.852; worst p232_308 -0.933), PESQ nb -0.0001 [-0.0053,+0.0051], DNSMOS SIG +0.0234 [+0.0098,+0.0356], BAK +0.0021, OVRL +0.0355 [+0.0249,+0.0453].
+H5 policy 2 Zimtohrli overall: 48 kHz +0.0615, 32 kHz +0.0646, 16 kHz +0.0750, 8 kHz +0.0876 (all lower bounds above +0.05); worst files -0.625 (48 kHz), -0.626 (32 kHz), -0.372 (16 kHz), -0.377 (8 kHz); files at or below -0.30: 5, 5, 4, 2.
+H1 and H2 at 8 kHz (policy 1, DNSMOS, output resampled to 16 kHz), SIG / OVRL delta: H1 -0.0195 / -0.0301; V2 +0.0064 / -0.0179; V3 -0.0011 / -0.0169; emotional -0.0021 / -0.0263; mouse-click +0.0033 / -0.0139; pooled -0.0024 / -0.0218.
+H1 and H2 policy 2, 16 kHz, SIG / OVRL delta: H1 -0.0006 / -0.0224; V2 +0.0170 / -0.0171; V3 -0.0026 / -0.0212; emotional +0.0122 / -0.0302; mouse-click -0.0081 / -0.0308; pooled +0.0068 / -0.0228
+(8 kHz pooled +0.0077 / -0.0214). At 8 kHz, ViSQOL and PESQ were computed on H5 (not on H1/H2, which have no reference).
+
+### 9e. Runtime and notes
+Wall time on 12 processes (the machine was shared and at load 25-30): H5 915 s (6592 jobs), H1 1203 s (1792 jobs), H2 4647 s (7996 jobs); D1 validation 532 s (3200 jobs).
+Each file and rate was processed once per policy; nothing was re-run, and no setting was changed after the sealed results were read. No pipeline defect was found: the validation reproduces section 6 exactly and the oracle scores are bit-identical to the earlier D1 oracle scores. Two things the reader should know: (1) B3 is a single-file rule and fails on 1-2 of 824 files at each rate
+by 0.006-0.12 below the line (-0.306 to -0.421 against -0.30); (2) on D1 the B1 lower bounds were only 0.003-0.005 above the line, but on H5 every B1 lower bound is above +0.02, so the weak spot of G3 on this held-out set is the tail (B3), not the mean.
+
+### 9f. Decision (2026-12-03)
+G3 fails H-N1 under the rule as written (B3: 1-2 of 824 files per rate, -0.306 to -0.421 against -0.30). The maintainer accepted this as a recorded
+deviation ("accept the deviation", 2026-12-03), and G3 ships as the v1 NS. Basis: every B1 SNR-group lower bound on H5 is above +0.02, the H5 overall
+lower bound is above 0 at all four rates, and H-N2 passes. G3 is **not** called improved at 16 kHz (H-N3 fails there). The v1 claim is: non-inferior;
+better on Zimtohrli and ViSQOL; slightly worse on DNSMOS OVRL/BAK and wideband PESQ. B3 itself is unchanged; a share-based B3 (at most 0.5 % of files
+below -0.30, none below -0.50) is proposed for later candidates but not adopted.
+Open weaknesses for the next round. Study them on development data only, because H1, H2 and H5 are spent for NS:
+(1) the tail (the B3 files);
+(2) DEMAND "living" noise, the only H5 noise with a negative interval (-0.019 [-0.029,-0.008] at 48 kHz), and a noise type absent from D1;
+(3) lower background attenuation than the oracle (DNSMOS BAK -0.05 to -0.09 on real recordings).
+A next NS candidate needs fresh held-out data.

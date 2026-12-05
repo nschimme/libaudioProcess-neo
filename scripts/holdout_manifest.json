@@ -1,0 +1,197 @@
+{
+  "comment": "Sealed public held-out sets (docs/quality_gate_proposal.md section 3e). sha256/size are of the downloaded files; processed_sha256 is over the normalised output (native rate, mono 16-bit FLAC, hashed on decoded samples + rate) plus index.csv.",
+  "sets": {
+    "H1": {
+      "archive": {
+        "name": "DNS dev test set (16 kHz)",
+        "url": "https://dns3public.blob.core.windows.net/dns3archive/datasets/datasets.dev_testset.tar.bz2",
+        "sha256": "9d5bed9c6d319faddcf9ad6bcf44d2dbcd7c23cbbeda880f42983ab04307f3bd",
+        "size": 167099243
+      },
+      "processed_sha256": "311b34dc217062bbfd5c1863fb1ff4a7e29ea905c90755249597971de680be84"
+    },
+    "H2": {
+      "archive": {
+        "name": "DNS V2+V3 combined blind set",
+        "url": "https://dnschallengepublic.blob.core.windows.net/dns3archive/V2_V3_Challenge_Combined_Blindset.zip",
+        "sha256": "9c38502bdb243f7c356bf60a5157c184809916c06031629d027cfe76f47fd5b8",
+        "size": 777994953
+      },
+      "processed_sha256": "bfe33e9400cdd98f27d2a3663a6aaee2f8a17b35a41a01aec5a1014a616de0fb"
+    },
+    "H3": {
+      "archive": {
+        "name": "AEC Challenge Interspeech 2021 blind set (16 kHz)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/interspeech2021/blind_test_set_interspeech2021.zip",
+        "sha256": "0681ce94dd76ec8e62811e8811742f790ed9f345621ca0a689b9b82540c8321f",
+        "size": 893892314
+      },
+      "processed_sha256": "c032009b7480b5126d069d3666ec50a8f3f2cfabc6077e8baabad1c2e7137eac"
+    },
+    "H4": {
+      "archive": {
+        "name": "AEC Challenge ICASSP 2022 blind set (48 kHz)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/icassp2022/blind_test_set_icassp2022.zip",
+        "sha256": "ff07a8d30cdb473b2d15352b419f08badb1e50ab6a661001cdbe881ccb7f06de",
+        "size": 2829528719
+      },
+      "processed_sha256": "db5acf293288d31172cce01be2c2ff846784bc2827a86bd15c6175cb39961411"
+    },
+    "H5": {
+      "license": "CC BY 4.0, https://datashare.ed.ac.uk/server/api/core/bitstreams/7e7bc32f-e94a-436a-8e97-416a972c7e1a/content",
+      "archive": {
+        "name": "VoiceBank+DEMAND noisy test set (48 kHz)",
+        "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/13c1bfbf-14a6-41db-9b41-8f7310f01ad5/content",
+        "sha256": "ba4a893f45b627f15209ba30ab584dd495b3680cd6f216dd08d143a257611993",
+        "size": 170578854,
+        "file_name": "noisy_testset_wav.zip"
+      },
+      "companions": [
+        {
+          "role": "clean",
+          "name": "clean_testset_wav.zip",
+          "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/dec213d3-bf57-4777-9663-c24bdce92d5e/content",
+          "sha256": "b60bfc2b9df38466d8eb45057c087c6e5dee196c67a0ed7bca628ae2a8611c4e",
+          "size": 154332064
+        },
+        {
+          "role": "log",
+          "name": "logfiles.zip",
+          "url": "https://datashare.ed.ac.uk/server/api/core/bitstreams/11185dc8-9cf1-405b-b858-35bd6a04aedd/content",
+          "sha256": "ab37c41f31bc2b6c204cc10c8e5bb8bde800307fdb49f277e366d986fefc9e39",
+          "size": 115932
+        }
+      ],
+      "processed_sha256": "94f736d5a497ddc847c17fa2a32a2356cf55ccef6c9006b0d70fb328450b732f"
+    },
+    "H6": {
+      "license": "EARS speech CC BY-NC 4.0 (https://github.com/facebookresearch/ears_dataset/blob/main/LICENSE); ESC-50 noise CC BY-NC 3.0 (commit-pinned LICENSE in the archive)",
+      "seed": 20261205,
+      "built_by": "scripts/make_h6.py (self-mix, docs/quality_gate_proposal.md section 3g)",
+      "archives": [
+        {
+          "name": "p102.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p102.zip",
+          "sha256": "cf191983474e20a47b67684831852a366fcfdd31efd75de867215be2d687808c",
+          "size": 586296796
+        },
+        {
+          "name": "p103.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p103.zip",
+          "sha256": "2f50c26eba3396f5bbfc166abd144ef355f1e4bc175e3119dbba26462d667575",
+          "size": 770808612
+        },
+        {
+          "name": "p104.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p104.zip",
+          "sha256": "f7205d8d8f10db887bb82d961fdbbbce7c903413e8b029aa870f00e3c5ea3b77",
+          "size": 655352696
+        },
+        {
+          "name": "p105.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p105.zip",
+          "sha256": "90fbad09f1b24d5a6c050a5730fd6a3dd9ee13c34b0abc44ceb30ed1b44dcabc",
+          "size": 689562604
+        },
+        {
+          "name": "p106.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p106.zip",
+          "sha256": "70ca5a4688ed782243bb62e61d46c9a306015aeb3f58f78107d186c94a7b094d",
+          "size": 680420380
+        },
+        {
+          "name": "p107.zip",
+          "url": "https://github.com/facebookresearch/ears_dataset/releases/download/dataset/p107.zip",
+          "sha256": "a70d0162f3719e32b07582f3eee0ff1b31330d362ea590a73699d661c44b921f",
+          "size": 637273192
+        },
+        {
+          "name": "esc50.zip",
+          "url": "https://github.com/karoldvl/ESC-50/archive/33c8ce9eb2cf0b1c2f8bcf322eb349b6be34dbb6.zip",
+          "sha256": "661183a6f53ef04f12c9bd618fed0ddc1713280d6c94a5a5431e844ba6f6a21f",
+          "size": 645832161
+        }
+      ],
+      "script_sha256": "3bbdc58b4a7145ffb884da4093ff163273b83452c466772f5e25d27689d7ce7e",
+      "processed_sha256": "a83dc94ecdc63ace72fd07685f3bce854d7571c3069304fbf3c88e4a250518f9"
+    },
+    "H7": {
+      "license": "CC BY 4.0 (DNS-Challenge repository data licence), https://github.com/microsoft/DNS-Challenge/blob/master/LICENSE",
+      "archive": {
+        "name": "DNS Challenge ICASSP 2022 (DNS4) blind set, testclips only (enrollment_speech skipped)",
+        "url": "https://dns4public.blob.core.windows.net/dns4archive/blind_testset_bothtracks.zip",
+        "sha256": "317b348f4c0955424c1dafdd17fff4669194eae0f7b1349f2c91755d53d7a16f",
+        "size": 1658455878,
+        "only_members": "/testclips/"
+      },
+      "processed_sha256": "d3b082b1aff9f2fcd549df6051e2192cb5fa574b4e02fe3a351f24fe24696fbf"
+    },
+    "H8": {
+      "license": "MIT (microsoft/AEC-Challenge repository LICENSE; datasets provided AS IS under the original terms Microsoft received them, repository README 'Dataset licenses')",
+      "archive": {
+        "name": "AEC Challenge ICASSP 2021 blind set (datasets/blind_test_set/noisy, 16 kHz; flat git-LFS files, not an archive; sha256 is of the pinned file listing, which carries each file's LFS oid)",
+        "url": "https://media.githubusercontent.com/media/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/datasets/blind_test_set/noisy/",
+        "commit": "8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac",
+        "listing": "holdout_h8_files.tsv",
+        "files": 1000,
+        "sha256": "184ab89efe55b4ad5090c8e92a42f4c3f60ccdf4346bcf95b60f243070536166",
+        "size": 355356562
+      },
+      "processed_sha256": "691c36f4885d4b6649b04743f10e60d3c61449a065ff69b5241990b88cecbe62"
+    },
+    "H9": {
+      "license": "MIT (microsoft/AEC-Challenge repository LICENSE; datasets provided AS IS under the original terms Microsoft received them, repository README 'Dataset licenses')",
+      "archive": {
+        "name": "AEC Challenge ICASSP 2023 blind set (48 kHz; mic/lpb pairs plus enrl enrollment clips)",
+        "url": "https://crowdsourcedatapub.blob.core.windows.net/crowdsource-data/aec_challenge_data_downloads/icassp2023/blind_test_set_icassp2023.zip",
+        "sha256": "4eb15a852574221267f2be30512a1a78810e62e9074701d92ed41aab65e1b200",
+        "size": 4644587804,
+        "md5": "88446ca447e606b2da5af4d7a6b86921",
+        "md5_note": "published in datasets/blind_test_set_icassp2023/README.md; matches the downloaded file"
+      },
+      "processed_sha256": "cd060638d68be8490cf1953458a0678b976b7264e80340d5c8c89153ac840151"
+    },
+    "models": {
+      "files": [
+        {
+          "name": "sig_bak_ovr.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/DNS-Challenge/785ab12275d5cf9341c5e946b0eee9f8825ece3b/DNSMOS/DNSMOS/sig_bak_ovr.onnx",
+          "sha256": "269fbebdb513aa23cddfbb593542ecc540284a91849ac50516870e1ac78f6edd",
+          "size": 1157965,
+          "expects_rate_hz": 16000
+        },
+        {
+          "name": "aecmos.py",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/aecmos.py",
+          "sha256": "8e418413182c918f0b1e909b733e8bdeb2e5a44dd4223ef8bffc98ca04b0a559",
+          "size": 5268
+        },
+        {
+          "name": "Run_1663915512_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1663915512_Stage_0.onnx",
+          "sha256": "f53122f43cb7e5b77ec797e85c8b997cfc2aac8220857c709226d876de8c0a99",
+          "size": 1170192,
+          "expects_rate_hz": 16000,
+          "note": "v4, needs scenario marker"
+        },
+        {
+          "name": "Run_1663829550_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1663829550_Stage_0.onnx",
+          "sha256": "b517d8d9ca2f91ea55d15f605a15917c19be5d832868fe115c7c5bc48986dae1",
+          "size": 1170947,
+          "expects_rate_hz": 16000,
+          "note": "v4 no scenarios"
+        },
+        {
+          "name": "Run_1668423760_Stage_0.onnx",
+          "url": "https://raw.githubusercontent.com/microsoft/AEC-Challenge/8f861f0f8ffca26a3d1d16f17f2594ea89abe7ac/AECMOS/AECMOS_local/Run_1668423760_Stage_0.onnx",
+          "sha256": "b57bc007046d7230008ad2b802cb378f998ff3d96be074389a4d07533b7d4aaf",
+          "size": 2682822,
+          "expects_rate_hz": 48000,
+          "note": "fullband v1, needs scenario marker"
+        }
+      ],
+      "processed_sha256": "95b8d6f17b75369b8844c93b159fe7497bfd4884eb8bd296f990b8f6c98c287d"
+    }
+  }
+}

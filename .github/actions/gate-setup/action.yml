@@ -1,5 +1,10 @@
 name: gate-setup
 description: Toolchain (gcc-14 host and MIPS cross), Python venv from tools/gate/requirements.txt, and the baseline ref of the release gate (docs/quality_gate_proposal.md 3j)
+inputs:
+  baseline:
+    description: Manual self-test only (workflow_dispatch input): baseline ref or sha overriding the rule below; empty = normal rule
+    required: false
+    default: ""
 outputs:
   baseline:
     description: Baseline ref (resolvable in this checkout)
@@ -15,9 +20,12 @@ runs:
         BASE_REF: ${{ github.base_ref }}
         REF: ${{ github.ref }}
         BEFORE: ${{ github.event.before }}
+        OVERRIDE: ${{ inputs.baseline }}
       run: |
         # PR: its base branch.  Push to main: the previous commit.  Any other push or manual run: origin/main.
-        if [ "$EVENT" = pull_request ]; then B="origin/$BASE_REF"
+        if [ "$EVENT" = workflow_dispatch ] && [ -n "$OVERRIDE" ]; then
+          B=$OVERRIDE; git rev-parse --verify -q "$B^{commit}" >/dev/null || B=origin/$OVERRIDE
+        elif [ "$EVENT" = pull_request ]; then B="origin/$BASE_REF"
         elif [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ]; then
           B=$BEFORE
           if ! [[ "$B" =~ ^[0-9a-f]{40}$ ]] || [[ "$B" =~ ^0+$ ]] || ! git cat-file -e "$B^{commit}" 2>/dev/null; then B=HEAD~1; fi

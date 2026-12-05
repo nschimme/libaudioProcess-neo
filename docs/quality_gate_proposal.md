@@ -531,6 +531,7 @@ double-talk combined +0.28 / +0.35 for this branch). NS passes B1-B3 and B11 aga
 (H3 lb -0.29, H4 -0.50; the same trade as against the oracle); footprint and cycles (`.text` 33 084 → 45 647 B, AEC heap 102 544 → 245 772 B,
 AEC cycles 1.215 x at 16 kHz and 1.050 x at 8 kHz, AGC heap 44 → 84 B, AGC stack 168 → 176 B, AGC cycles 1.081 x / 1.278 x); harness A5 Zimtohrli
 in 16k-d60-e6-c0 / c6 (-0.073 / -0.087). They lapse once this branch is merged and becomes the baseline.
+The known-item values for compiler-sensitive metrics (`.text`, cycles, stack) are recorded from CI's toolchain (Ubuntu 24.04, gcc-14 mipsel), run 47450667976 (`.text` 33 539 → 45 947 B, AEC cycles 1.209 x / 1.045 x, AGC stack 188 → 196 B); the byte counts of the paragraph above are the local figures. A manual run with `baseline` and `candidate` set to the same commit self-tests the rules: every criterion must pass with zero deltas.
 The CI step that scored ViSQOL on single TCD-VoIP clips against `main` is retired: it was noisy (the same unchanged NS passed and failed rows in
 one run), and its "AEC" rows never called the AEC (`tests/process_wav.c` has no far-end input).
 

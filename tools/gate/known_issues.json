@@ -52,14 +52,14 @@
     {
       "id": "main-text",
       "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
-      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. .text 33084 -> 45647 B (ratio recorded)",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. .text 33539 -> 45947 B on CI (ratio recorded from CI, run 47450667976)",
       "measure": "ratio",
       "worse": "higher",
       "tolerance": 0.005,
       "rows": {
-        "F4": 1.37973
+        "F4": 1.36996
       },
-      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+      "measured_on": "recorded from CI run 47450667976 (Ubuntu 24.04, gcc-14 mipsel)"
     },
     {
       "id": "main-aec-heap",
@@ -90,40 +90,40 @@
     {
       "id": "main-agc-stack",
       "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
-      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC stack 168 -> 176 B (ratio recorded; one 8-byte step is 0.048)",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC stack 188 -> 196 B on CI (ratio recorded from CI, run 47450667976; one 8-byte step is 0.043)",
       "measure": "ratio",
       "worse": "higher",
       "tolerance": 0.02,
       "rows": {
-        "F3-AGC": 1.04762
+        "F3-AGC": 1.04255
       },
-      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+      "measured_on": "recorded from CI run 47450667976 (Ubuntu 24.04, gcc-14 mipsel)"
     },
     {
       "id": "main-aec-cycles",
       "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
-      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AEC cycles 1.215 x at 16 kHz, 1.050 x at 8 kHz (est. cycles per frame, cand/base)",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AEC cycles 1.209 x at 16 kHz, 1.045 x at 8 kHz (CI, run 47450667976) (est. cycles per frame, cand/base)",
       "measure": "ratio",
       "worse": "higher",
       "tolerance": 0.002,
       "rows": {
-        "P1-aec_16000": 1.21548,
-        "P1-aec_8000": 1.04973
+        "P1-aec_16000": 1.20946,
+        "P1-aec_8000": 1.04457
       },
-      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+      "measured_on": "recorded from CI run 47450667976 (Ubuntu 24.04, gcc-14 mipsel)"
     },
     {
       "id": "main-agc-cycles",
       "baseline": "1f0a8406c17d30402e344cc209de20491f809f4d",
-      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC cycles 1.081 x at 16 kHz, 1.278 x at 8 kHz (est. cycles per frame, cand/base)",
+      "doc": "docs/quality_gate_proposal.md section 3j (maintainer, 2026-12-04): this PR against main 1f0a840; lapses once the PR is merged and becomes the baseline. AGC cycles 1.081 x at 16 kHz, 1.278 x at 8 kHz (CI, run 47450667976) (est. cycles per frame, cand/base)",
       "measure": "ratio",
       "worse": "higher",
       "tolerance": 0.002,
       "rows": {
-        "P1-agc_16000": 1.08104,
-        "P1-agc_8000": 1.27802
+        "P1-agc_16000": 1.08105,
+        "P1-agc_8000": 1.27798
       },
-      "measured_on": "measured locally, runD/E/F 2026-12-04, Debian gcc 14.2"
+      "measured_on": "recorded from CI run 47450667976 (Ubuntu 24.04, gcc-14 mipsel)"
     },
     {
       "id": "a5-zimtohrli-cells",

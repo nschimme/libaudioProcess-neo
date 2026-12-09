@@ -167,3 +167,18 @@ Band power change against the mean of the two raw clips (dB; negative = attenuat
 
 **Side effect to note:** changing the sub-stream rate made the go2rtc `upstairs_sub` stream stall until the rate was restored; Frigate's detect input (the sub stream) may have been interrupted during the test.
 
+## 14. Speech preservation on 192.168.0.74 (audiobook, 2026-12-09)
+Audiobook playing near the camera (stimulus content not identical across clips; long-term band powers compared against the mean of two raw clips, clip-to-clip variation about 1-2 dB). Effects switched with `raptorctl` and **restored to off** afterwards (verified).
+
+| Condition | 50-120 Hz | 120-250 | 250-500 | 0.5-2 kHz | 2-4 kHz | 4-8 kHz | quiet frames p10 (dB) | p90-p10 range |
+|---|---|---|---|---|---|---|---|---|
+| raw / raw2 | -0.7 | 0.0 | +0.4 | -0.7 | -1.9 | +0.3 | -45 / -45 | 15 / 16 dB |
+| HPF on | **-17.7** | **-8.6** | -1.1 | -1.3 | -0.8 | -0.3 | -49 | 20 |
+| NS level 1 | **-10.7** | -4.1 | -3.2 | +0.1 | +0.3 | **-5.1** | **-57** | 29 |
+| NS level 3 | **-10.1** | -7.8 | -3.2 | +0.3 | -1.1 | +0.9 | **-58** | 29 |
+| AGC on (target 10 dBFS, compression 0) | -2.6 | -1.5 | -1.2 | -0.8 | -1.2 | +1.2 | -47 | 17 |
+
+**Reading.** The upstream **speech band (0.5-4 kHz) is preserved by all three effects** (within about 1.3 dB, the clip variation), so as a speech-isolation chain it does no harm to speech here: the NS deepens the pauses by 12-13 dB (p10 -45 to -57/-58 dB), which is its intended action. What it removes is **the low-frequency content below about 500 Hz and, at level 1, 5 dB at 4-8 kHz**: the same bands that carry non-speech ambience (section 12: music lost 9-17 dB there). So the damage is to **non-speech** content, consistent with the Mode 1/Mode 2 distinction of R1. Not examined: transients (claps, footsteps), pumping, intelligibility measures.
+
+The clips of sections 11-14 were staged as FLAC with a manifest outside the repository (`field_corpus.md`); **they are AAC-decoded, not raw** (section 2 there), and their stimuli are not publishable.
+

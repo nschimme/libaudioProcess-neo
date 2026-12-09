@@ -17,7 +17,9 @@ in two places, fix the owner and cut the other to a link.
 | Shared NPU, NN runner, audio taps, classifiers | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) |
 | Vendor SDK material (Tassadar 2.1.0: VOXA, MERT, the INI guide) | [vendor/](vendor/) |
 | User and maintainer requirements and their status | [product_requirements.md](product_requirements.md) |
-| Measurements from real camera recordings (noise, hum, caveats) | [field_observations.md](field_observations.md) |
+| Plan for recording raw camera audio as FLAC to benchmark candidates against the oracle | [field_corpus.md](field_corpus.md) |
+| Measurements from real camera recordings (noise, hum, caveats) | [field_corpus.md](field_corpus.md) | Plan: capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay | plan |
+| [field_observations.md](field_observations.md) |
 | External open-source projects and datasets (with evidence level and licences) | [field_observations.md](field_observations.md) | Method and first measurements from the maintainer's cameras; **results invalidated** (faulty microphone on the inspected unit), to be repeated on another camera | record of method |
 | [resources.md](resources.md) |
 | Forward-looking architecture proposal | [architecture_v2.md](architecture_v2.md) |

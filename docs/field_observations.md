@@ -197,3 +197,21 @@ Quiet room, 60 s per condition from go2rtc (`upstairs`, AAC 16 kHz), effects off
 - **Design consequence:** the comb frequency is **known from the sensor rate** (a runtime value of the camera, read via `get-sensor-fps` here) times a **unit-specific correction**, and is stationary: a **tracked comb/notch filter seeded by the sensor rate and refined from the signal** is justified; a fixed-frequency filter is not (frequency differs per camera and per frame-rate setting). The filter must stay narrow (lines are at 120-510 Hz in the speech/ambience range). This feeds harness row 10 and architecture §4 item 1; the source is the camera's electronics, so a camera-side remedy (ISP/sensor settings) is also possible and out of this library's scope.
 - **Side effects of the test:** the main stream changed rate for several minutes (Frigate recording at 25 fps, a brief interruption at each change); restored.
 
+## 16. Lossless tap versus the AAC path (Noorio T110, quiet room, 2026-12-09)
+**Method.** `[audio2] codec = l16` was enabled in the camera's `raptor.conf` (backed up first; backup md5 `23d422fb43110fb14bfca58428989e3a`), `rad` restarted, and **44 s of raw PCM** read with `ringdump audio2 -d -s -n 2200` over SSH (2200 frames of 320 samples, big-endian s16, converted to FLAC) **while the AAC stream was recorded through go2rtc** at the same time (42 s). The two recordings were aligned by cross-correlation (offset 56,512 samples, correlation 1.000, no residual lag; 38 s overlap). **Restored afterwards:** `/etc/raptor.conf` copied back (md5 identical to the backup), `rad` restarted, effects off, sensor 30 fps, main 30 fps (verified).
+
+| Band (Hz) | lossless (dBFS) | AAC-decoded | level difference | AAC error (dBFS) | band SNR (dB) |
+|---|---|---|---|---|---|
+| 0-50 | -85.6 | -85.7 | -0.1 | -113.7 | 28.1 |
+| 50-120 | -51.8 | -51.8 | 0.0 | -105.5 | 53.7 |
+| 120-250 | -49.1 | -49.1 | 0.0 | -101.7 | 52.6 |
+| 250-500 | -55.1 | -55.1 | 0.0 | -100.4 | 45.3 |
+| 500-2000 | -57.2 | -57.2 | 0.0 | -94.1 | 36.9 |
+| 2000-4000 | -64.1 | -64.2 | -0.1 | -91.3 | 27.2 |
+| 4000-6000 | -59.8 | -59.9 | -0.1 | -88.2 | 28.4 |
+| 6000-8000 | -69.0 | -69.2 | -0.2 | -89.8 | 20.9 |
+
+Broadband SNR of the AAC path against the lossless one: **30.2 dB**. Line prominences are **identical** to 0.1 dB (60 Hz 13.4, 120 Hz 35.0, 208.95 Hz 13.3, 268.7 Hz 16.3, 328.4 Hz 16.9, 477.7 Hz 17.5 dB in both).
+
+**Reading.** At the camera's AAC settings (128 kbit/s configured, 16 kHz mono) the AAC path **reproduces this noise faithfully**: band levels agree within 0.2 dB, the hum and comb lines are unchanged, and the coding error is 21-54 dB below the signal, worst above 6 kHz. So **the AAC-decoded clips of sections 11-15 are valid for the hum/comb/band-level conclusions drawn from them** (this removes the main doubt about them). For **DSP benchmarking** (the replay of `field_corpus.md`) the lossless clip is still preferable: at 21-30 dB SNR the coding error is comparable to what a noise suppressor changes in the 2-8 kHz floor. The lossless clip and the same-time AAC clip are stored in the corpus (`../libaudioProcess-neo-corpus/`, manifest updated, 21 clips); the tap procedure is in `field_corpus.md` §7a. **Side effect:** two `rad` restarts interrupted the audio stream for a few seconds each (clients may need to reconnect).
+

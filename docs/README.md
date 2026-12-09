@@ -13,18 +13,15 @@ in two places, fix the owner and cut the other to a link.
 | Pass rules, round records, held-out set definitions, CI rules (**do not rename or renumber**: scripts cite sections) | [quality_gate_proposal.md](quality_gate_proposal.md) (contents list at its top) |
 | Early NS evaluation method | [evaluation_setup.md](evaluation_setup.md) (the gate document wins where they differ) |
 | How `libimp` and OpenIMP call us: method, evidence, open questions | [caller_side_reverse_engineering.md](caller_side_reverse_engineering.md) |
-| Harness and metric consequences of new findings (proposals, nothing pre-registered) | [test_harness_impact.md](test_harness_impact.md) |
-| Shared NPU, NN runner, audio taps, classifiers | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) |
-| Measurements on real cameras; the corpus of field recordings and how it is used | [field_observations.md](field_observations.md), [field_corpus.md](field_corpus.md) |
-| Vendor SDK material (Tassadar 2.1.0: VOXA, MERT, the INI guide) | [vendor/](vendor/) |
-| User and maintainer requirements and their status | [product_requirements.md](product_requirements.md) |
-| Plan for recording raw camera audio as FLAC to benchmark candidates against the oracle | [field_corpus.md](field_corpus.md) |
-| Measurements from real camera recordings (noise, hum, caveats) | [field_corpus.md](field_corpus.md) | Capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay; the local corpus and the verified lossless tap | plan + status |
-| [field_observations.md](field_observations.md) |
-| External open-source projects and datasets (with evidence level and licences) | [field_observations.md](field_observations.md) | Measurements from the maintainer's cameras (sections 1-10 **invalidated**: faulty microphone on the first unit; sections 11-17 valid, Noorio T110): hum, sensor-rate comb, effects A/B, music/speech preservation, lossless tap, scripted take | measurements |
-| [resources.md](resources.md) |
+| User and maintainer requirements, decisions D1-D10, status | [product_requirements.md](product_requirements.md) |
 | Forward-looking architecture proposal | [architecture_v2.md](architecture_v2.md) |
-| Next-session working note (AEC follow-up) | [HANDOFF_next_session.md](HANDOFF_next_session.md) (working note, not reference) |
+| Harness and metric consequences of new findings (proposals, nothing pre-registered) | [test_harness_impact.md](test_harness_impact.md) |
+| Measurements on real cameras (noise, hum, comb, effects, speech and music preservation) | [field_observations.md](field_observations.md) |
+| The corpus of field recordings: capture, format, storage, privacy, replay | [field_corpus.md](field_corpus.md) |
+| Shared NPU, NN runner, audio taps, classifiers | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) |
+| External open-source projects and datasets, with licences and evidence level | [resources.md](resources.md) |
+| Vendor SDK material (Tassadar 2.1.0: VOXA, MERT, the INI guide) | [vendor/](vendor/) |
+| Next-session working note | [HANDOFF_next_session.md](HANDOFF_next_session.md) (working note, not reference) |
 | First ABI brief | [thingino_ground_truth_brief.md](thingino_ground_truth_brief.md) (historical; superseded by the RE document) |
 
 ## Documents
@@ -36,20 +33,23 @@ in two places, fix the owner and cut the other to a link.
 | [modern_replacement_architecture.md](modern_replacement_architecture.md) | The record of the modernisation and the defect list | record + defect list |
 | [quality_gate_proposal.md](quality_gate_proposal.md) | The release gate (in force, wired into CI) and the dated round records | rules + records |
 | [evaluation_setup.md](evaluation_setup.md) | How the early NS numbers were produced | reference, partly superseded |
-| [test_harness_impact.md](test_harness_impact.md) | Proposed harness stages and report-only rows | proposal |
+| [product_requirements.md](product_requirements.md) | Requirements (modes, HPF ordering, corpus, selectable NN algorithms with priority, add-ons on SD, placement) and decisions | requirements + decisions |
+| [architecture_v2.md](architecture_v2.md) | Forward architecture: profiles, governor, registry, policy, edge-first placement, phases | proposal |
+| [test_harness_impact.md](test_harness_impact.md) | Proposed harness stages and report-only rows (1-20) | proposal |
+| [field_observations.md](field_observations.md) | Measurements from the maintainer's cameras: sections 1-10 **invalidated** (faulty microphone on the first unit), sections 11-17 valid (Noorio T110): hum, sensor-rate comb, effects A/B, music and speech preservation, lossless tap, scripted take | measurements |
+| [field_corpus.md](field_corpus.md) | Capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay; the local corpus and the verified lossless tap | plan + status |
 | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) | Summary of the NN API threads, OGX, `rai`, `rad` taps | external context |
-| [product_requirements.md](product_requirements.md) | Requirements and decisions (modes, HPF ordering, corpus, selectable NN algorithms with priority, add-ons on SD) and their status | requirements + decisions |
 | [resources.md](resources.md) | Open-source projects and datasets that could help, each tagged checked or from memory | reference (unverified items marked) |
-| [architecture_v2.md](architecture_v2.md) | Forward architecture proposal for SoC scaling, heuristics, opt-in ML | proposal |
 | [vendor/tassadar_2.1.0_audio_analysis.md](vendor/tassadar_2.1.0_audio_analysis.md) | What the vendor does in the 2.1.0 SDK | analysis |
 | [vendor/ingenic_voxa_vs_audioprocess_vs_mert.md](vendor/ingenic_voxa_vs_audioprocess_vs_mert.md) | One-page comparison, each fact tagged by how it is known | summary |
-| [HANDOFF_next_session.md](HANDOFF_next_session.md) | Working note | working note |
+| [HANDOFF_next_session.md](HANDOFF_next_session.md) | Working note: the host replay driver session (top), the AEC follow-up (below) | working note |
 | [thingino_ground_truth_brief.md](thingino_ground_truth_brief.md) | First brief | historical |
 
 ## Where the loose findings went
 Items found while writing these documents live with their owner, not here:
-- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL); item 23 (profile path) is closed as not a defect.
+- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL), 26 (HPF fixed 300 Hz/16 kHz design that ignores the caller's cutoff); item 23 (profile path) is closed as not a defect.
 - Call-site questions (the `hs_process` build list, `drc_eq_set_config` on 2.1.0, AO-side AGC, T10 and the shipped `libimp`): `caller_side_reverse_engineering.md` §8.
 - Stale source-header comments in `src/ns.c` and `src/aec.c` (earlier designs): noted in `design_and_interface.md` §3; update with the next functional change to those files.
 - Harness additions: `test_harness_impact.md`. Shared-NPU, tap-point and classifier questions: `related_raptor_hal_nn_api.md` §4-§5.
-- The Tassadar SDK drop is not in this repository and must stay out of it (vendor binaries, 4.2 GB).
+- Raptor's `raptor.conf` template shows `true` in the commented `ns_enabled`/`hpf_enabled`/`agc_enabled` examples while the code defaults are false: `field_observations.md` §6 (worth reporting upstream).
+- Not in this repository and must stay out of it: the Tassadar SDK drop (vendor binaries, 4.2 GB) and the field corpus (`../libaudioProcess-neo-corpus/`, home recordings).

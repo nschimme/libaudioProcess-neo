@@ -42,6 +42,7 @@ in two places, fix the owner and cut the other to a link.
 | [resources.md](resources.md) | Open-source projects and datasets that could help, each tagged checked or from memory | reference (unverified items marked) |
 | [vendor/tassadar_2.1.0_audio_analysis.md](vendor/tassadar_2.1.0_audio_analysis.md) | What the vendor does in the 2.1.0 SDK | analysis |
 | [vendor/ingenic_voxa_vs_audioprocess_vs_mert.md](vendor/ingenic_voxa_vs_audioprocess_vs_mert.md) | One-page comparison, each fact tagged by how it is known | summary |
+| [route_evaluation.md](route_evaluation.md) | Criteria, evidence and decision rule: keep the ABI route or move the processing into OpenIMP (written before any route measurement) | proposal |
 | [HANDOFF_next_session.md](HANDOFF_next_session.md) | Working note: next phase towards the product requirements within the ABI (top); the replay-driver plan (done) and the AEC follow-up (below) | working note |
 | [thingino_ground_truth_brief.md](thingino_ground_truth_brief.md) | First brief | historical |
 

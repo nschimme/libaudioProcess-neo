@@ -1,0 +1,45 @@
+# Route evaluation: keep the libaudioProcess.so ABI, or move the audio processing into OpenIMP
+
+**Status: rule written 2026-12-09, before any route measurement. Nothing here changes a gate.** The maintainer asked for the route that is superior against `product_requirements.md`, decided by metrics and data.
+Owner of: the comparison criteria, the evidence read so far, the experiments that settle the open ones, and the decision rule. The quality metrics themselves stay in `quality_gate_proposal.md` §3k; caller evidence stays in `caller_side_reverse_engineering.md` §5a.
+
+## 1. Routes compared
+- **A. ABI route.** Improve the algorithms behind the existing exports of `libaudioProcess.so`; the vendor `libimp` and OpenIMP keep loading it; modes only as NS policy values (OpenIMP may add 4), HPF default and AGC `mode` fixed inside the library.
+- **B. OpenIMP route (maintainer's variant: processing inside OpenIMP, `libaudioProcess-neo` dropped by OpenIMP).** One shared audio-effects layer in OpenIMP (HPF, NS, AGC, HS), order and modes chosen there. The library repo stays for vendor-`libimp` users and as the measurement base. Stock firmware gets nothing new.
+- **A+ (reference only).** A with additive v2 exports (`architecture_v2.md`); not evaluated here because the maintainer limited the phase to the ABI.
+
+## 2. What differs between the routes, and what does not
+**Does not differ:** the DSP quality of an algorithm. The same hum/comb stage, HPF design, NS and AGC code scores the same on the §3k rows in either route; the host replay (`scripts/field_replay_*`) measures both. So quality rows cannot choose a route by themselves; they decide **whether a route can express the requirement at all** and **which algorithm** to build.
+**Differs:** reach, the controls a caller can use, the order, how the mode is selected, footprint and CPU accounting, gate and test infrastructure, and cost and risk.
+
+## 3. Criteria, each with the requirement, the metric and how it is obtained
+| # | Criterion | Requirement | Metric | Source of the number | Status |
+|---|---|---|---|---|---|
+| C1 | **Expressiveness of Mode 1/Mode 2** | R1, R2, R10 | Number of distinct settings a caller can select that map to the two modes without a new exported name or new IMP name; whether the vendor `libimp` can select it | read from callers: `caller_side_reverse_engineering.md` §5a | **Evidence in hand:** A: policy 0-3 only (vendor), mode 4 only OpenIMP and failing today. B: any setting OpenIMP defines, but the IMP API has no mode setting, so it needs one new OpenIMP-only call or a config key; vendor-`libimp` callers none |
+| C2 | **Hum before the spectral estimate (HPF first)** | R3 | Whether the order puts the hum stage ahead of NS for the caller; §3k E1/E2 line-level depth | OpenIMP already runs HPF, NS, AGC; vendor AEC, NS, AGC, HPF. A can put a stage inside NS for every caller; B only for OpenIMP callers | **Evidence in hand** |
+| C3 | **HPF cutoff/rate** | R3, item 26 | Whether the true rate and a caller cutoff reach the code; -3 dB point at 8/16/32/48 kHz (harness row 19) | A: rate from the state or assumed (`hpf_process` has no rate); B: the rate is known at `EnableHpf` | Rate: **evidence in hand**; -3 dB rows: to run |
+| C4 | **Reach (who gets the improvement)** | R11, product value | Share of Thingino images and users on OpenIMP versus the vendor `libimp`, per SoC; unknown for other firmware | Thingino `package/openimp/Config.in`: OpenIMP is selected with the open ISP stack (`BR2_PACKAGE_THINGINO_ISP_OPEN`) and `BR2_THINGINO_DEV_CAMERA`; otherwise `BR2_PACKAGE_INGENIC_LIB_LIBIMP` (vendor). No usage counts exist | **Open: needs the maintainer's numbers** (images/users per libimp provider, per SoC) |
+| C5 | **Footprint and CPU** | R6 | Gate F1-F4 and P1/P3 numbers for the HPF/NS/AGC code as built (stripped `.text`, heap, stack, cycles on `qemu-mipsel -cpu XBurstR2` with howvec), plus the loader and duplicate cost: in A a separate 40-414 KB `.so` mapped by `dlopen`; in B the code is linked into OpenIMP | Build both forms with the same compiler and measure (§3a/§3b method) | To run; the algorithm cost is equal, only the packaging cost differs |
+| C6 | **Quality-gate and test reuse** | R5, R6 | Can the gate and the host replay score the shipped artefact without change? A: yes (`tools/gate/run_gate.sh` builds the `.so`); B: needs the effects layer buildable as a host library with the same entry points | Inspect the OpenIMP build and test tree (`tests/t31/Makefile`, `fake_audio_process.c`) | To check; B requires a host-buildable layer |
+| C7 | **Regression risk for current callers** | D5 (no regression on update), S13 | Count of existing behaviours that change by default (AGC `mode` default 3 on OpenIMP vs 2 vendor; HPF default; NS delay) and whether each is covered by a test | §5a plus the oracle comparison | **Evidence in hand** for the list; coverage to build |
+| C8 | **On-device verifiability** | R6 CPU clause, R7 | SoCs on which the change can be run on a camera we own | Noorio T110 (T31) only; T23/T40/T41 only host and cross-build | **Evidence in hand:** same for both routes |
+| C9 | **Streamer neutrality and policy** | R11, D6 | Which streamers reach the new controls: Raptor via raptor-hal, Prudynt via IMP | A: only through IMP values; B: also only through IMP plus a new OpenIMP setting | Equal until a setting is defined |
+| C10 | **Licence and clean-room** | S7 | Per-file licence of the files that would hold the code | OpenIMP has no project-wide licence (`NOTICE`); this repo is MIT, clean-room. **Maintainer (2026-12-09): happy to relicense anything they wrote**, so the licence is not a blocker. The history of `src/` has another author, Alfonso Gamboa (13 commits, 2026-04-18/21, the initial implementation, about 32 000 lines added), whose code is already MIT; MIT code may be copied into OpenIMP files **with its notice kept**, so no relicense is needed unless OpenIMP wants a different licence for those files, and then his consent is. Third-party-derived code (BSD-3 vendored WebRTC, per the repository's licence commit `b25fbd1`) keeps its own licence and notices | Resolved for the maintainer's own code; authorship check to run |
+| C11 | **Cost** | none | Engineering days to reach the first measurable Mode 1 candidate (A: a stage in `ns.c`; B: the layer, the port, then the stage) | Estimate, labelled as an estimate | Estimate only |
+
+## 4. Decision rule (written before measuring)
+1. **Gate zero (can the route express the requirement?).** A route fails R1/R2 if no caller-reachable control exists for a Mode 1 setting. Today A passes only through policy values (vendor 0-3, OpenIMP 0-4) and B passes only for OpenIMP callers.
+2. **Quality is judged per algorithm, not per route:** the same candidate is built once and scored on §3k (report-only) and the existing gate (§3 vs the baseline). A route is not credited for algorithm quality.
+3. **Reach decides between expressive routes:** weight C4 by the maintainer's numbers. If the OpenIMP share of the target users is large and growing, B's loss for vendor-`libimp` users is small; if not, A's reach dominates. This is the number the evaluation needs and does not yet have.
+4. **A route is rejected** if it makes any of C5 (footprint/CPU against the baseline), C6 (not scoreable by the gate) or C7 (unprotected default change) fail without a dated maintainer decision.
+5. **Choose B over A only if** C1/C2/C3 show a requirement A cannot meet (for example Mode 1 as a user setting for OpenIMP callers) **and** C4 shows OpenIMP's share is large enough, **and** C5/C6 pass. **Otherwise choose A** (or A with the OpenIMP-side mode setting). Shared work (hum stage, HPF design, AGC mode, the rows) is built first because it is needed by both.
+
+## 5. Experiments (all offline; none touches the camera until C8)
+1. **E-reach:** the maintainer supplies image counts per libimp provider, or the Thingino default per SoC (read `package/thingino-isp/Config.in` and the camera configs) is tabulated.
+2. **E-hum:** build one hum/comb stage candidate in the library; replay the take through it at every NS policy: §3k E1/E2/E4/E7. Shows whether Mode 1 is reachable by policy values (C1) or needs a setting.
+3. **E-hpf:** HPF design at 8/16/32/48 kHz and at 120/150/300 Hz; -3 dB points and the §3k E4 on the take (harness row 19).
+4. **E-footprint:** compile the same NS/AGC/HPF sources as a `.so` and as an object linked into a stub OpenIMP; measure F1-F4 and P1/P3 (C5).
+5. **E-host:** try to build OpenIMP's T31 audio path on the host with the effects layer replaced by the sources in this repo (C6); report what breaks.
+
+## 6. What this page does not claim
+No score is assigned to either route. C4 and C11 are open or estimated; every other cell says what was read and where. The evidence row for OpenIMP (`1c8d531`), `raptor-hal` (`551c1ec`) and Thingino's `Config.in` (`9943d03`) is in `caller_side_reverse_engineering.md` §5a; the Thingino selection is quoted from its `package/openimp/Config.in` and `package/thingino-isp/Config.in` and not yet recorded there.

@@ -158,7 +158,7 @@ Band power change against the mean of the two raw clips (dB; negative = attenuat
 | NS level 3 | -56.9 | -77.8 | -89.6; 14.7 dB | -71 |
 | AGC on (target 10 dBFS) | -47.0 | -73.1 | -79.7; 14.6 dB | -61 |
 
-- **HPF** removes the 120 Hz hum by 21-29 dB in level (it sits inside the HPF's skirt) and barely touches the comb (2-3 dB at 209-478 Hz).
+- **HPF** (correction in §18.4: the 300 Hz design takes the 120 Hz line down by 16 dB; the 21-29 dB here compares separate takes and includes the hum's own variation) removes the 120 Hz hum by 21-29 dB in level (it sits inside the HPF's skirt) and barely touches the comb (2-3 dB at 209-478 Hz).
 - **NS** lowers the comb and the floor together by about 11-13 dB, so the **comb keeps its prominence (about 15 dB)** against the floor; it also lowers the hum line by roughly 19-28 dB (the NS floor is 12 dB here plus its low-frequency behaviour), but the hum's own variability (8 dB) limits how precisely this can be stated. Levels 1 and 3 are again nearly identical in a noise-only room.
 - **AGC** does not remove tonal noise (levels within the clip-to-clip variation, comb unchanged).
 - **None of the upstream effects separates the stationary lines from the floor:** NS attenuates them with everything else, HPF only the lowest. This repeats, on a valid unit, the conclusion drawn earlier on the invalidated one (section 9).
@@ -242,8 +242,8 @@ Broadband SNR of the AAC path against the lossless one: **30.2 dB**. Line promin
 ## 18. Host replay of the take through the oracle and this branch (2026-12-09; report-only, nothing pre-registered)
 **Status of the numbers: all VALID** (Noorio T110, lossless take of §17; AAC clips only as relative statistics, §16). Development data, not a sealed split.
 This section changes no gate. It reads the results twice, because `product_requirements.md` R1 defines two modes: **Mode 1** (environment preservation: a
-smaller change is better) and **Mode 2** (speech isolation: removing the background is the goal). The maintainer's note: this branch's NS was tuned on the
-harness that predates those requirements, which rewarded attenuation; the rows below show what that tuning does when read against R1. No row says which mode a
+smaller change is better) and **Mode 2** (speech isolation: removing the background is the goal). The maintainer's note: "this branch was fine tuned on the old test harness, predating the product requirements". `product_requirements.md` R1 records that the
+older evaluation rewarded removing environmental sound (its status column); the rows below show what a design tuned that way does when read against R1. No row says which mode a
 build should serve.
 
 **Method.** `scripts/field_replay_driver.c` loads either library (`dlopen`) and runs one continuous stream in 160-sample ticks, serially, as the vendor `libimp`
@@ -251,12 +251,12 @@ record thread does: `ns_process(ns, in, 1, out)` with float int16-range samples 
 `set_config(h, 0, 255, 2, 16000, {target 10 dBFS, gain 0, limiter on})`, mic level 127, echo 0 (the camera's `rad` defaults, `caller_side_reverse_engineering.md`).
 `scripts/field_replay_report.py` slices by the manifest's segments and computes the metrics; `scripts/field_replay_xval.py` is the check against the camera's own clips.
 Builds: oracle `475278e` and this branch (`73c35cd`), `scripts/build_host_libs.sh` (stubs for `WebRtc_GetCPUInfo`, `aec_rdft_init_sse2`, `WebRtcAec_InitAec_SSE2`).
-Full results and processed audio stay in `../libaudioProcess-neo-corpus/replay/` (outside git). Matrix: NS off/0-3 x HPF x AGC plus the two other orders, 23 configurations per clip and library.
+`results.json` and `xval.json` are in `../libaudioProcess-neo-corpus/replay/` (outside git); processed audio is not kept, the scripts regenerate it (commands in the docstring of `field_replay_report.py`). Matrix: NS off/0-3 x HPF x AGC plus the two other orders, 23 configurations per clip and library.
 - **Chain order.** The task order is NS, HPF, AGC (order 0, the primary matrix). Two others were run for NS 1 + HPF + AGC: the vendor order of `design_and_interface.md` §2
   (NS, AGC, HPF, order 1) and the order of R3/D3 and of the gate's chain rows (HPF, NS, AGC, order 2). The three agree within 2.1 dB in every segment-level
   change (the largest spread is the oracle's AGC state on footsteps and on the 3 m p10), so these metrics do not separate the orders.
 - **Delay.** NS adds 96 samples in **both** libraries (measured by cross-correlation); removed before slicing whenever NS is on. HPF and AGC add none.
-  A pass-through run is bit-identical to the input; both HPFs attenuate a 120 Hz sine by the same 13.7 dB.
+  A pass-through run is bit-identical to the input; both HPFs treat a 120 Hz sine in noise identically (13.7 dB on that test signal; the line itself falls 16.1 dB in §18.4, the 16.0 dB of a 2nd-order Butterworth at 300 Hz).
 - **Conventions and validation.** dBFS is mean square over 32768^2 (a full-scale sine is -3 dBFS). Segment rms reproduces the manifest (-42.8, -32.6, -43.2, -19.8, -35.3, -43.6, -13.5).
   **Band powers here are 3.0 dB above the band table of §16** (every band, +2.7 to +3.1; a PSD scaling difference; mine sum to the rms), so compare deltas, not absolute
   band levels, across the two sections. Line prominence is the peak within +-0.5 Hz over the median of the flanks 4-14 Hz away, on the whole-segment Hann periodogram: it reproduces
@@ -301,8 +301,7 @@ Input: 120 Hz line -48.6 dBFS, prominence 31.2 dB; comb level -70.2 dBFS, promin
 
 (Levels 0 and 2 lie between; full set in `results.json`.)
 - **Mode 2 reading.** The speech band is retained to within 0.2 dB (oracle) and 0.7 dB (branch) on the active frames, while the **pauses inside speech** drop by the same amount as a silence
-  (-12 dB at level 1, -21 to -23 dB at level 3). At 3 m, where speech is only 8 dB over the floor, the **median frame loses 10-12 dB at level 1 and 17-22 dB at level 3**, i.e. much of the
-  distant speech is treated as noise by the frame statistic; the active-frame retention hides this because it takes only the loudest quarter.
+  (-12 dB at level 1, -21 to -23 dB at level 3). At 3 m the input's median frame (-41.0 dBFS) is only 2.6 dB above the silence median (-43.6), so the median frame is mostly at pause level and its **drop of 10-12 dB at level 1 and 17-22 dB at level 3** shows floor removal; it does not show speech loss. How much quiet speech is lost between the pause level and the loudest quarter is not measured by these statistics (the active-frame figure covers only the loudest quarter).
 - **Mode 1 reading.** Below 250 Hz speech and ambient lose more: the branch takes **3.4 / 6.1 dB at 120-250 Hz and 6.9 / 11.2 dB at 50-120 Hz (1 m / 3 m, level 1)** against the oracle's 1.4 / 2.7 and 3.2 / 6.1.
   In every row of this table the branch is 0.6 to 6.6 dB deeper than the oracle in rms, p10, p50, 50-120 Hz and 120-250 Hz.
 
@@ -318,7 +317,7 @@ retention; the others measure that nothing makes it worse. Retention is the ener
 
 - NS never produced a sample beyond the int16 range before the clamp (0 in every run). **After NS fewer samples sit exactly at full scale** (12 claps, level 1: oracle 959, branch 1380 of 2769; flat tops are reshaped), so that count is not a clip measure.
   The branch keeps about 1.4 times as many full-scale samples as the oracle.
-- **AGC lowers a clap by 10 dB in the oracle (peak -9.6 to -10.0 dBFS: it holds the 10 dBFS target) and by 7-8 dB in the branch (peak -2.7 dBFS)**; the weak clap is untouched by the oracle (-0.1 dB) and cut 1.3 dB by the branch. This is the first measurement of the mode divergence of §4.6 item 24 on real audio (the driver passes mode 2, as `libimp` does).
+- **AGC lowers a clap by 10 dB in the oracle (peak -9.6 to -10.0 dBFS: it holds the 10 dBFS target) and by 7-8 dB in the branch (peak -2.7 dBFS)**; the weak clap is untouched by the oracle (-0.1 dB) and cut 1.3 dB by the branch. The driver passes mode 2, as `libimp` does, so this is not item 24's "mode ignored": the branch AGC is a different design (a peak-envelope follower, `src/agc.c`) and behaves differently on transients and after them: **§4.6 item 28**.
 
 ### 18.4 HPF, AGC and their combinations (change against the input, dB; mean over the three silences, speech 1 m and 3 m, footsteps)
 | config | lib | segment | rms | p10 | p50 | p90 | 50-120 | 120-250 | 250-500 | 120 Hz line level |
@@ -335,6 +334,7 @@ retention; the others measure that nothing makes it worse. Retention is the ener
 
 - **HPF** (identical in both libraries, as §4.5 of the architecture record says): the fixed 300 Hz design removes 18 dB at 50-120 Hz, 9-12 dB at 120-250 Hz and 2 dB at 250-500 Hz, the 120 Hz line by 16 dB, and leaves the line's **prominence** unchanged (it removes floor and line together). It does not remove the comb (209-478 Hz, only 2-10 dB).
   **Mode 1 reading: the band that carries vehicles and footsteps is what it removes** (§4.6 item 26; R3 asks for a hum HPF, not this one).
+- **AGC, Mode 1 reading.** The oracle is the less transparent of the two here: after loud events it takes the quiet ambience down (footsteps -9.1 dB, below), the branch stays within about 1 dB of the input outside the claps themselves. Both pull a loud clap down (oracle to the 10 dBFS target, branch less), so neither preserves transient peaks with AGC on. Against the oracle the branch is a divergence either way (item 28).
 - **AGC** is history-dependent in the oracle: after the claps it takes the **footsteps segment down by 9.1 dB** and the 3 m speech by 4.6 dB, where the branch moves 1.1 and 0.1 dB. In the quiet room the oracle's replay equals the camera's own AGC clip to 0.1 dB (-2.3 dB).
 - **Order.** The three orders agree within 2.1 dB in every row; the spread is the oracle's AGC state on the footsteps (rms -20.9, -22.0, -19.9 dB for orders 0, 1, 2 against -17.4 in all three for the branch) and on the 3 m p10 (-21.7, -22.9, -20.8 dB).
 
@@ -347,5 +347,5 @@ retention; the others measure that nothing makes it worse. Retention is the ener
 1. **NS level 3 on the camera does not equal policy 3 in a quiet room.** The camera's `q_ns3` is down 12.4 dB, the same as `q_ns1` (12.4), while the replay at policy 3 gives -21 dB (policy 2 -17 dB, policy 1 -12 dB); on the music clip the camera's level 3 is deeper than its level 1 (like the replay). The mapping from the camera's `ns_level` to the library's policy (`rad`, `libimp`) is not known here. **To check on the camera or in the `rad` source** before comparing "level 3" anywhere.
 2. **The take has one noise floor, one room and one speaker**; the speech-to-floor ratio is 8-11 dB. Results on other floors need other recordings (wind, a louder footstep path: R4/D10 gaps, `field_corpus.md`).
 3. **Environment preservation has no gated row** (R6 gap, `product_requirements.md`). These tables are the first measurements that show what such a row would see (low-band loss, the weak clap, the 3 m median); no threshold is proposed here.
-4. **Defect found by the replay: the branch NS never suppresses after a stream that starts with digital silence** (§4.6 item 27). `sp_raw2.flac` starts with 448 zero samples; the AAC-decoded clips have such a lead-in from the decoder, the lossless take does not. The cross-check strips it; the untrimmed row is in `xval.json`.
+4. **Defects found by the replay: (a) the branch NS never suppresses after a stream that starts with digital silence** (§4.6 item 27; the same test on the AGC shows no effect in either library), **(b) the branch AGC differs from the oracle on transients and afterwards** (§4.6 item 28). `sp_raw2.flac` starts with 448 zero samples; the AAC-decoded clips have such a lead-in from the decoder, the lossless take does not. The cross-check strips it; the untrimmed row is in `xval.json`.
 

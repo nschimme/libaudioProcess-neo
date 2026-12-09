@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Field-corpus replay metrics (report-only, nothing pre-registered; docs/field_observations.md section 18).
 Run with the holdout venv:  python -I scripts/field_replay_report.py WORKDIR CORPUSDIR ORACLE_SO BRANCH_SO DRIVER
+Setup (nothing here goes into git):
+  scripts/build_host_libs.sh WORKDIR/libs 475278e <branch commit>        # -> lib_475278e.so, lib_<commit>.so (xval wants these names)
+  gcc -O2 -Isrc -o WORKDIR/libs/field_replay_driver scripts/field_replay_driver.c -ldl -lm
+  ffmpeg -i CORPUSDIR/flac/<clip>.flac -f s16le -ac 1 WORKDIR/raw/<clip>.s16   # take1_lossless_talk_clap_steps, lossless_quiet_a (+ q_/mus_/sp_ clips for xval)
 Audio stays outside git: WORKDIR holds raw/processed s16 files, CORPUSDIR/replay gets results.json.
 Conventions: dBFS = 10 log10(mean square / 32768^2) (a full-scale sine is -3 dBFS); PSD by Welch, Hann, 16384 samples
 (0.98 Hz bins) for 16 kHz; the NS delay (96 samples, measured) is removed from NS-on outputs before slicing."""

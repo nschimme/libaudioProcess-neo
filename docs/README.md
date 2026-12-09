@@ -47,7 +47,7 @@ in two places, fix the owner and cut the other to a link.
 
 ## Where the loose findings went
 Items found while writing these documents live with their owner, not here:
-- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL), 26 (HPF fixed 300 Hz/16 kHz design that ignores the caller's cutoff); item 23 (profile path) is closed as not a defect; item 27 (branch NS stuck at unity gain after a leading digital-silence lead-in).
+- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL), 26 (HPF fixed 300 Hz/16 kHz design that ignores the caller's cutoff); item 23 (profile path) is closed as not a defect; items 27 (branch NS stuck at unity gain after a leading digital-silence lead-in) and 28 (branch AGC differs from the oracle on transients and after them).
 - Call-site questions (the `hs_process` build list, `drc_eq_set_config` on 2.1.0, AO-side AGC, T10 and the shipped `libimp`): `caller_side_reverse_engineering.md` §8.
 - Stale source-header comments in `src/ns.c` and `src/aec.c` (earlier designs): noted in `design_and_interface.md` §3; update with the next functional change to those files.
 - Harness additions: `test_harness_impact.md`. Shared-NPU, tap-point and classifier questions: `related_raptor_hal_nn_api.md` §4-§5.

@@ -182,3 +182,18 @@ Audiobook playing near the camera (stimulus content not identical across clips; 
 
 The clips of sections 11-14 were staged as FLAC with a manifest outside the repository (`field_corpus.md`); **they are AAC-decoded, not raw** (section 2 there), and their stimuli are not publishable.
 
+## 15. Frame-rate tests on 192.168.0.74: the comb follows the sensor rate (2026-12-09)
+Quiet room, 60 s per condition from go2rtc (`upstairs`, AAC 16 kHz), effects off. Rates changed at runtime with `raptorctl rvd` and **restored afterwards** (sensor override 0 = base 30 fps; main encoder 30 fps; measured main packet rate 30.12 fps after the restore; `rad` effects all off).
+
+| Condition | Main stream measured | Comb lines (>14 dB over the floor) | Old 29.85 Hz comb, mean prominence |
+|---|---|---|---|
+| baseline (sensor 30, encoder 30) | 29.92 fps | 209.0, 238.8, 268.7, 298.5, 328.4, 358.2, 447.8, 477.6, 507.5 Hz (= 7..17 x 29.85) | 16.2 dB (13.6 in a second clip) |
+| **encoder** rate 25 fps (`set-fps 0 25`), sensor still 30 | 25.05 fps | 209.0, 268.7, 298.6, 328.5, 388.2, 477.8, 507.6 Hz: **unchanged** | 15.5 dB |
+| **sensor** rate 25 fps (`set-sensor-fps 25`), encoder 25 | 25.09 fps | **49.78, 74.67, 99.55, 174.22, 199.1, 224.0, 323.55, 348.43, 472.88 Hz = 2, 3, 4, 7, 8, 9, 13, 14, 19 x 24.89 Hz** | **9.7 dB** (nearly gone); best-fit fundamental 24.89 Hz |
+
+- Changing only the **encoder** frame rate (and, earlier, only the **sub stream**) does **not** move the comb. Changing the **sensor** frame rate moves it to the new rate: **the comb is frame-synchronous noise from the sensor/ISP clock**, not from the encoder or a stream.
+- The fundamental is 0.5 % below the nominal rate in both cases (29.85 against 30, 24.89 against 25), a constant ratio, i.e. the sensor's actual frame period is about 0.5 % longer than nominal; the stream's packet-timestamp rate (about 29.9 and 25.1 fps) lies between and cannot resolve it in a 15 s window.
+- This also explains why the first unit's comb (30.02 Hz) differs from this one (29.85 Hz): each unit's sensor clock has its own small offset.
+- **Design consequence:** the comb frequency is **known from the sensor rate** (a runtime value of the camera, read via `get-sensor-fps` here) times a **unit-specific correction**, and is stationary: a **tracked comb/notch filter seeded by the sensor rate and refined from the signal** is justified; a fixed-frequency filter is not (frequency differs per camera and per frame-rate setting). The filter must stay narrow (lines are at 120-510 Hz in the speech/ambience range). This feeds harness row 10 and architecture §4 item 1; the source is the camera's electronics, so a camera-side remedy (ISP/sensor settings) is also possible and out of this library's scope.
+- **Side effects of the test:** the main stream changed rate for several minutes (Frigate recording at 25 fps, a brief interruption at each change); restored.
+

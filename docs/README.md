@@ -12,6 +12,7 @@
 | [vendor/tassadar_2.1.0_audio_analysis.md](vendor/tassadar_2.1.0_audio_analysis.md) | What the vendor does in the next SDK (VOXA, MERT, Audio1.0, the INI guide) | analysis from docs only |
 | [vendor/ingenic_voxa_vs_audioprocess_vs_mert.md](vendor/ingenic_voxa_vs_audioprocess_vs_mert.md) | Short comparison, with each fact tagged by how it is known | summary |
 | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) | raptor-hal issue #30 (generic NN API, NN daemon, audio models) and what it means for the audio path | summary of an external thread |
+| [test_harness_impact.md](test_harness_impact.md) | How the design findings affect the harness and metrics (proposed vs report-only; nothing pre-registered) | proposal |
 
 ## Findings log (loose items not yet in §4.6 or a gate document)
 

@@ -17,7 +17,9 @@ in two places, fix the owner and cut the other to a link.
 | Shared NPU, NN runner, audio taps, classifiers | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) |
 | Vendor SDK material (Tassadar 2.1.0: VOXA, MERT, the INI guide) | [vendor/](vendor/) |
 | User and maintainer requirements and their status | [product_requirements.md](product_requirements.md) |
-| External open-source projects and datasets (with evidence level and licences) | [resources.md](resources.md) |
+| Measurements from real camera recordings (noise, hum, caveats) | [field_observations.md](field_observations.md) |
+| External open-source projects and datasets (with evidence level and licences) | [field_observations.md](field_observations.md) | Numeric observations of noise in the maintainer's camera recordings (legacy chain active), with hypotheses and caveats | observations |
+| [resources.md](resources.md) |
 | Forward-looking architecture proposal | [architecture_v2.md](architecture_v2.md) |
 | Next-session working note (AEC follow-up) | [HANDOFF_next_session.md](HANDOFF_next_session.md) (working note, not reference) |
 | First ABI brief | [thingino_ground_truth_brief.md](thingino_ground_truth_brief.md) (historical; superseded by the RE document) |

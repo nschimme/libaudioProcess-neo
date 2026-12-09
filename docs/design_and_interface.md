@@ -44,7 +44,7 @@ Header: `src/audio_process.h`. Frame layouts are frozen by the vendor caller. Ev
 
 Call pattern at the vendor caller: one record thread, per 10 ms tick, serially **AEC → NS → AGC → HPF → HS**, in place. Application defaults that
 matter for evaluation (Raptor `rad`: `hpf_enabled` false, NS off with level 1 when enabled, AGC off with target 10 dBFS and gain 0; AEC enabled by the application): every
-effect is off by default.
+effect is off by default (the code defaults in `rad_main.c`; note that the commented examples in Raptor's `raptor.conf` template show `true`, see `field_observations.md` §6).
 
 ## 3. Module designs and status
 

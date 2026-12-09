@@ -245,7 +245,20 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 		p[k] = fft_buf[2 * k] * fft_buf[2 * k] + fft_buf[2 * k + 1] * fft_buf[2 * k + 1];
 	}
 
-	st->frame_count++;
+	/* Frames of exact digital silence before the first frame with signal do not count towards the
+	 * start-up seeding: seeded from them, the noise estimate sits at its floor and its capped rise
+	 * never catches up, so the stream would pass unsuppressed for good (item 27). Zero in is zero out. */
+	int idle = (st->frame_count == 0);
+	if (idle) {
+		for (int k = 0; k < num_bins; k++) {
+			if (p[k] != 0.0f) {
+				idle = 0;
+				break;
+			}
+		}
+	}
+	if (!idle)
+		st->frame_count++;
 	float alpha_p = (st->frame_count < 10) ? 0.3f : 0.8f;
 
 	st->sub_win_counter++;
@@ -253,7 +266,7 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 	if (sub_win_reset)
 		st->sub_win_counter = 0;
 
-	for (int k = 0; k < num_bins; k++) {
+	for (int k = 0; k < num_bins && !idle; k++) {
 		/* The first frame seeds the smoothed power with its own power, so the start-up
 		 * state does not depend on the absolute signal level (int16-range or +-1.0). */
 		if (st->frame_count == 1)
@@ -409,7 +422,7 @@ void audio_process_ns_process(void *ns, const float *const *in_bands,
 		 * stream cannot be told from noise, so the depth ramps in over the first frames. */
 		float fl = floor_val;
 		if (st->frame_count <= NS_WARMUP_FRAMES) {
-			float fw = NS_WARMUP_FLOOR + (floor_val - NS_WARMUP_FLOOR) * (float)(st->frame_count - 1) / (float)NS_WARMUP_FRAMES;
+			float fw = NS_WARMUP_FLOOR + (floor_val - NS_WARMUP_FLOOR) * (float)(st->frame_count > 0 ? st->frame_count - 1 : 0) / (float)NS_WARMUP_FRAMES;
 			if (fw > fl) fl = fw;
 		}
 		if (g < fl)

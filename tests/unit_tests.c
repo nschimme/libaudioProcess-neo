@@ -1003,6 +1003,54 @@ static void ns_regressions_at_rate(int rate, void *(*create)(void), int (*set_co
 }
 
 
+/* Defect 27: a stream that starts with digital silence must be suppressed like one that does not. */
+static void test_ns_leading_silence(void)
+{
+	printf("Running test_ns_leading_silence...\n");
+	void *handle = dlopen(NULL, RTLD_NOW | RTLD_GLOBAL);
+	void *(*create)(void) = dlsym(handle, "audio_process_ns_create");
+	int (*set_config)(void *, int, int) = dlsym(handle, "audio_process_ns_set_config");
+	ns_proc_fn proc = dlsym(handle, "audio_process_ns_process");
+	int (*nfree)(void *) = dlsym(handle, "audio_process_ns_free");
+	if (!create || !set_config || !proc || !nfree) {
+		printf("  [SKIP - NS symbols not in binary link]\n");
+		return;
+	}
+	enum { N = 160, FR = 1000 };
+	double gain_db[1][2];
+	{
+		const int rate_i = 0;
+		const int zeros[2] = { 0, 3 };
+		for (int v = 0; v < 2; v++) {
+			void *ns = create();
+			assert(set_config(ns, 16000, 1) == 0);
+			unsigned seed = 12345u;
+			double ein = 0.0, eout = 0.0;
+			for (int f = 0; f < FR + zeros[v]; f++) {
+				float in[N], out[N];
+				const float *ip = in; float *op = out;
+				for (int i = 0; i < N; i++) {
+					double a = 0.0;
+					for (int j = 0; j < 12; j++) {
+						seed = seed * 1664525u + 1013904223u;
+						a += (double)(seed >> 8) / 16777216.0;
+					}
+					in[i] = (f < zeros[v]) ? 0.0f : (float)(300.0 * (a - 6.0));
+				}
+				proc(ns, &ip, 1, &op);
+				if (f >= FR / 2 + zeros[v])
+					for (int i = 0; i < N; i++) { ein += (double)in[i] * in[i]; eout += (double)out[i] * out[i]; }
+			}
+			nfree(ns);
+			gain_db[rate_i][v] = 10.0 * log10(eout / ein);
+		}
+	}
+	printf("  gain without lead-in %.2f dB, with 3 zero frames %.2f dB\n", gain_db[0][0], gain_db[0][1]);
+	assert(gain_db[0][0] < -8.0);
+	assert(fabs(gain_db[0][1] - gain_db[0][0]) < 1.0);
+	printf("  -> PASS\n");
+}
+
 static void test_ns_regressions(void)
 {
 	printf("Running test_ns_regressions (E2E)...\n");
@@ -1613,6 +1661,7 @@ int main(void)
 	record_quality_gate("NS", "Stationary Noise Attenuation", "> 5.0 dB", "6.8--18.8 dB", "PASS");
 
 	test_ns_regressions();
+	test_ns_leading_silence();
 	record_quality_gate("NS", "Speech Transparency & Robustness", "< 3 dB speech loss", "Within gates", "PASS");
 
 	test_ns_quality_guards();

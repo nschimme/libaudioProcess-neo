@@ -124,3 +124,26 @@ This section is **valid new data**; sections 1-10 stay invalidated (banner at th
 
 **Next measurements on this camera:** music at a higher level (raw, HPF, NS, AGC) to test preservation; effects A/B on the quiet baseline; changing the sub-stream frame rate to separate its contribution; each run in a controlled, foreground sequence with the effects restored to off afterwards.
 
+## 12. Music preservation test on 192.168.0.74 (2026-12-09)
+**Setup.** Music played by the maintainer near the camera; each condition 30 s from go2rtc (`upstairs_sub`, AAC 16 kHz mono); effects switched with `raptorctl rad set-*` in controlled foreground steps and **restored to off afterwards** (`rad status`: all four false, verified after the sequence). The track is not identical sample-for-sample across clips (it keeps playing), so comparisons use **long-term band powers**; two raw clips (before and after, `mus_raw`, `mus_raw2`) show the natural variation, about **1 dB** (up to 1.6 dB at 4-8 kHz).
+
+**Stimulus level.** Raw music: rms -20.1 dBFS, **peak 0.0 dBFS, 0.04 % of samples at full scale** (the front end clips on the loudest passages) against the quiet room's -43.2 dBFS. Valid for relative comparisons; too hot for absolute fidelity statements.
+
+Band power change against the mean of the two raw clips (dB; negative = attenuated):
+
+| Condition | 50-120 Hz | 120-250 | 250-500 | 0.5-2 kHz | 2-4 kHz | 4-8 kHz | rms (dBFS) | quiet-frame level p10 (20 ms) |
+|---|---|---|---|---|---|---|---|---|
+| raw / raw2 (variation) | -0.5 | -0.6 | -0.5 | -0.5 | -0.1 | -1.6 | -20.1 / -23.0 | -28 / -34 |
+| HPF on | **-17.4** | **-10.0** | -3.6 | +1.1 | -0.4 | +0.8 | -20.8 | -31 |
+| NS on, level 1 | **-9.3** | **-10.1** | **-8.6** | -2.7 | -3.3 | -0.4 | -22.3 | **-39** |
+| NS on, level 3 | **-16.8** | **-16.6** | **-12.2** | -5.3 | -5.1 | -2.1 | -24.0 | **-46** |
+| AGC on (target 10 dBFS, compression 0) | -1.3 | -2.5 | -1.2 | +1.2 | -1.8 | **-6.2** | -25.6 | -37 |
+
+**Reading (for Mode 1, R1, S12).**
+1. **The upstream HPF cuts music well above its intended rumble band**: -17 dB at 50-120 Hz, -10 dB at 120-250 Hz, -3.6 dB at 250-500 Hz (the filter is a 300 Hz design for 16 kHz, §4.6 item 26). Vehicles and footsteps live in this band.
+2. **The upstream NS removes a large part of non-speech content**: level 1 takes 9-10 dB off everything from 50 to 500 Hz and about 3 dB up to 4 kHz; **level 3 takes 12-17 dB below 500 Hz and about 5 dB up to 4 kHz**, and lowers quiet passages by 11-18 dB (p10), i.e. it **expands the dynamic range** and damages quiet ambience. Consistent with a speech-isolation design (Mode 2); it is the opposite of environment preservation.
+3. **AGC at these settings** mostly lowers the loud music (rms -25.6 dBFS) and takes 6 dB off 4-8 kHz; broadband shape is otherwise kept. It did **not** alter the noise-only behaviour measured earlier (section 9, invalidated unit) in any way tested here.
+4. **No effect adds energy**; none produced audible-level artefacts in these statistics (no clipping increase: 0.00-0.04 %). Pumping or modulation artefacts were **not examined** beyond the level percentiles.
+
+**What is still missing:** the noise-only effects A/B on this camera (hum/comb against the effects), speech content, the sub-stream frame-rate test, and a thumping reproduction. A stimulus with speech and with transients (footsteps, vehicle) would test S12 properly.
+

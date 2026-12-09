@@ -45,7 +45,21 @@ Stated in conversation: the product must support **various algorithms, including
 | **S12** | **Do-not-suppress classes** (e.g. smoke alarms, sirens, glass break) in every mode, with a preservation test. | A security camera that removes an alarm is a failure; ties to R1 and the classifier row in `test_harness_impact.md`. |
 | **S13** | **Safe defaults:** everything off by default, opt-in features cost nothing when off, v1 callers see no change. | Footprint and compatibility gates; every effect is off by default today. |
 
+## 1d. Decisions (maintainer, 2026-12-09)
+- **D1. There is a built-in default priority, and it is configurable.** The library and product ship with a default ordering; users and integrators can change it (R9, R10). A missing or invalid user setting falls back to the default, never to "nothing runs".
+- **D2. Optional models are add-ons, not part of the default image.** A model such as BirdNET is installed separately (for example on an SD card), so it does not enter the base image, the flash budget or the base footprint gate. This relaxes S7: a non-commercial licence no longer blocks the default image, but each add-on still carries its licence and the loader must not assume it is present.
+
+Consequences recorded here (proposals, to be confirmed):
+- **Discovery at runtime.** Models are found by scanning a configured location (e.g. an SD-card mount); the card can be absent at boot, removed, or inserted later. Absence means the classical path (S6 fallback), not an error.
+- **Priority list entries may name something that is not installed.** The default list contains only built-in algorithms; an add-on registers itself into the list at an administrator-chosen position (or at the end by default), and is skipped silently when missing.
+- **SD cards are slow and wear out.** Models are loaded once into RAM (not paged from the card per inference); the logs and PCM dumps (S10) must not default to the card; a failed read is a fallback event, not a crash.
+- **Integrity and trust.** An add-on is untrusted input (S11): size limits, integrity hash, bounds-checked parser. Whether add-ons must be signed is open.
+- **Footprint and gates.** The base image's gates (F, P rows) cover only built-in algorithms. Add-on models are gated by their own rows when they claim support (S9); the shared NPU/CPU budget still applies when they run (S3, S4).
+
+**Proposed built-in default priority (not confirmed; for discussion).** From highest to lowest: (1) AEC while a two-way session is active (it protects intelligibility and prevents feedback); (2) hum/self-noise HPF; (3) noise reduction per the active profile (Mode 1 or Mode 2); (4) AGC; (5) howling suppression; (6) installed add-on classifiers. Rationale: frame-synchronous speech and recording quality first, droppable event models last, consistent with the shared-NPU rule that real-time audio never waits behind a model. Users who prioritise BirdNET move the add-on up (which, under budget pressure, makes noise reduction degrade first). **Open:** whether some stages are non-demotable (for example AEC during talkback), and what "higher priority" means numerically for budget sharing.
+
 ## 1c. Changes to existing requirements that follow
+- **S7 is relaxed by D2** (add-on models need not be redistributable with the image); **S6 and S10 gain the SD-card cases** above.
 - **R1/R2 become profiles**, not two hard-coded modes: Mode 1 and Mode 2 are the first two entries of a profile list; a user priority list (R9) can reorder or reweight what a profile enables.
 - **R6 (gates)** applies **per algorithm and per supported combination** (S9); the three axes stay, and a new axis is needed for **budget behaviour** (S3: no audio glitch under a simulated budget cut).
 - **R4 (corpus)** also serves classifier evaluation: preservation and detection rows need labelled event audio, not only noise recordings.
@@ -58,7 +72,7 @@ Stated in conversation: the product must support **various algorithms, including
 - **Mode switch (R2).** In v1 the library sees only the calls it is given: a mode could be expressed as the NS policy plus HPF/AGC enables set by the application, with a documented preset table (a documentation and Raptor-config change, no code). A true profile (NS floors, time constants, AEC aggressiveness per mode) is a v2 feature.
 
 ## 3. Open questions for the maintainer and the user community
-0. **Priority semantics (R9, S1, S3):** is priority an ordered list (strict), weights, or named presets? Who owns the user-facing setting (Thingino config, Raptor, the WebUI) and where is it stored?
+0. **Priority semantics (R9, S1, S3, D1):** the default list is proposed in §1d; is priority an ordered list (strict), weights, or named presets? Are some stages non-demotable? Who owns the user-facing setting (Thingino config, Raptor, the WebUI) and where is it stored?
 1. Which behaviours define Mode 1 as a measurable clause: hum/self-noise removal depth, event preservation, no speech loss, wind reduction? Thresholds?
 2. Is wind in scope for the first Mode 1 candidate, or only self-noise?
 3. Who can record camera self-noise and wind (which cameras and SoCs, which conditions), under which licence, so the corpus can be published?

@@ -1,10 +1,35 @@
 # Handoff (working note for the next session, not a project reference; see README.md for the project docs)
 
-Written 2026-12-03 at the end of the AEC development round. Branch `modernize-ns-remove-webrtc-4574710230108096695`,
-HEAD `226a70d`, **not pushed** (PR #3 on nschimme/libaudioProcess-neo is open; its description is stale).
+Top section written 2026-12-09 after the field replay; the AEC note below is from 2026-12-03 (then HEAD `226a70d`). Branch `modernize-ns-remove-webrtc-4574710230108096695`; PR #3 on nschimme/libaudioProcess-neo is open and its description is stale.
 
 
-## Next session (written 2026-12-09): host replay driver on the field corpus
+## Next session (written 2026-12-09, after the replay): progress towards the product requirements within the ABI
+**Goal (maintainer, 2026-12-09).** The oracle (`475278e`) is **not** the goal. The goal is `product_requirements.md` (R1 modes, R3 hum HPF, R4 data, R6 gates,
+D3-D5, D10) **within the ABI shape of this phase** (`design_and_interface.md` §2: call shapes, `WebRtcAgcConfig`, NS policy 0-3, HPF 3 arguments). The maintainer also
+states the branch was **fine-tuned on the old test harness, which predates the product requirements** (its status column for R1: the older evaluation rewarded removing environmental sound).
+
+**Where things stand (branch `modernize-ns-remove-webrtc-4574710230108096695`, pushed, HEAD `36f684f`; PR #3's description is stale).**
+- Replay driver and results: `scripts/field_replay_*`, `field_observations.md` §18 (commands in the docstring of `field_replay_report.py`; the corpus and results are in `../libaudioProcess-neo-corpus/`, outside git, not to be committed).
+- Defects: §4.6 item 27 (NS stuck after leading digital silence) **fixed** with `test_ns_leading_silence`; item 28 (AGC differs from the oracle on transients and after) **kept, judged against the requirements, not aligned**.
+  Items 24 (AGC `mode` ignored) and 26 (HPF fixed 300 Hz at 16 kHz, ignores the caller's cutoff) are still open.
+- What §18 says in requirement terms (all valid, Noorio T110, development data):
+  - **NS:** attenuates the floor by 6/11/17/20 dB (oracle) and 7/13/18/22 dB (branch) at levels 0-3; **hum and comb prominence are unchanged**, so no level separates the artefacts from the floor (R1 Mode 1 needs that). The branch takes more below 250 Hz in speech (120-250 Hz at level 1: 3.4 / 6.1 dB at 1 m / 3 m against 1.4 / 2.7).
+  - **HPF:** bit-identical to the oracle; removes 18 dB at 50-120 Hz and 9-12 dB at 120-250 Hz, the band with vehicles and footsteps (R3 asks for a hum HPF, not this one).
+  - **AGC:** the branch is nearer transparent after events, both lower a full-scale clap; no gated row for either (R6 gap).
+  - **Chain order:** the three orders (task, vendor, R3/D3) agree within 2.1 dB on this data, so R3's HPF-first premise is not tested by this camera's floor.
+
+**Suggested order of work (decide with the maintainer; nothing below is agreed).**
+1. **Write the rule before scoring.** A Mode 1 preservation row set (report-only first): low-band loss on footsteps/vehicle-type stimuli, weak-clap retention, recovery of ambience after loud events, hum/comb prominence change; and the Mode 2 rows (pause depth against speech retention, 3 m speech). Put it in `quality_gate_proposal.md` as a new dated section (never renumber; scripts cite sections) and in `test_harness_impact.md`.
+2. **Settle how the modes reach the library inside the ABI.** The ABI has the NS policy (0-3), the AGC config and an HPF with no parameters. Open: does Mode 1 map to a policy, to a different gain floor behind the same policies, or only to the streamer adapter choosing HPF/NS/AGC off or on (D6)? Read `architecture_v2.md` before proposing.
+3. **HPF (item 26, R3):** decide the cutoff and the design rate inside the 3-argument call; the vendor `libimp` side is in `caller_side_reverse_engineering.md`.
+4. **Close the NS-level mapping:** the camera's `ns_level` 3 behaves like policy 1 in a quiet room (-12.4 dB) while the replay at policy 3 gives -21 dB (`field_observations.md` §18.6 item 1). Needs the `rad` source or one camera test (read-only first, restore state, never print credentials; Frigate 192.168.0.12:5000, go2rtc :1984, camera 192.168.0.74 the valid unit, 192.168.0.39 has a faulty mic and is ignored).
+5. **Data (R4, D10, `field_corpus.md` §6.8):** define a sealed split for the field clips before any tuning (one camera and day must not straddle it; today every clip is development data); capture wind, a louder footstep path, a second valid camera; far-end/speaker ring for AEC.
+6. Only then change `src/ns.c`, `src/hpf.c` or `src/agc.c`, tuning on development data and scoring sealed data once.
+
+**Rules to keep (also in project memory).** Never edit `modern_replacement_architecture.md` §4.2-§4.4 (diff against HEAD before every doc commit); log defects in §4.6, never renumber; one owner per fact (README table); no audio in git; commit trailers as in history; do not push without asking; `--jobs 4`, one heavy run at a time, `/tmp` is RAM-backed.
+**Gotchas from this session.** System `python3` has no scipy: use `/home/nschimme/.cache/libaudioprocess-holdout-venv/bin/python -I`. The host oracle build needs the stubs in `scripts/build_host_libs.sh`. AAC-decoded clips start with decoder-priming zeros (strip them before an NS replay; xval does). Band levels in §18 are 3.0 dB above §16's convention; compare deltas.
+
+## Previous note (kept): host replay driver on the field corpus
 **Status (2026-12-09, later): built and run; results in `field_observations.md` §18, defect 27 in the architecture record §4.6.** Left open there: the camera's `ns_level` to policy mapping (§18.6 item 1), a sealed split for the field clips, and more stimuli (wind, louder footsteps). The plan below is kept as written.
 
 **Goal.** Build the host driver that replays stored field recordings through the oracle (`475278e`, what Thingino ships) and this branch, with identical settings, and reports

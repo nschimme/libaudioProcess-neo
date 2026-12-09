@@ -671,6 +671,20 @@ Row 0 showed that the E6 "time until within 1 dB of the 24-33 s reference" mixes
 **Rate check (harness row 19, written with the rule).** At 8, 16, 32 and 48 kHz the filter's -3 dB point (from the coefficients) is within 2 % of the chosen frequency; a unit test in OpenIMP checks it. Rates at which the cutoff would exceed a quarter of the sample rate keep the cutoff below fs/4.
 **Report-only.** Nothing here is a library gate; it is a default setting for OpenIMP.
 
+### 3n result (2026-12-09; one run of `scripts/field_hpf_sweep.py`, results in `results_hpf.json` outside git)
+Correction of the rule's wording, no effect on the result: the third speech segment is `speech_far_3m` (the rule said `speech_near_3m`). Means over the silences and `quiet_a`, speech 1 m, speech 3 m and footsteps; change against the input, dB (worst cell of those segments):
+
+| cutoff Hz | (1) 0-50 Hz | (2) 120-250 Hz | (2) 250-500 Hz | (2) 50-120 Hz (margin 3) | (3) claps, active speech |
+|---|---|---|---|---|---|
+| 60 | -25 | -0.12 (-0.12) | -0.02 | -0.67 | -0.09, -0.07 |
+| 80 | -28 | -0.33 (-0.34) | -0.03 | -1.74 (-1.73) | -0.15, -0.12 |
+| 100 | -30 | -0.72 (-0.74) | -0.06 | **-3.28** | -0.23, -0.19 |
+| 150 | -31 | -2.5 | -0.23 | -7.9 | -0.53, -0.44 |
+| 200 | -32 | -4.9 | -0.63 | -12.4 | -0.82, -0.73 |
+| 300 (vendor, 16 kHz) | -34 | -9.9 | -2.2 | -19.2 | -1.2, -1.5 |
+
+By the rule the highest candidate that meets (1)-(3) is **80 Hz** (100 Hz misses the 120-250 Hz and 50-120 Hz margins). The default is 80 Hz at the stream's rate, in `openimp_fx_hpf_setup` (cutoff 0); a caller's cutoff is unchanged; a negative cutoff gives the vendor design for the equivalence test. Rate row: `tests/audio/hpf_test.c` (`make -C tests/t31 hpf-test`): the -3 dB point is within 2 % of 80 Hz at 8, 16, 32 and 48 kHz. Not shown: the 120 Hz mains line now falls only through the hum stage, not through the HPF; weak footsteps (§17 item 4); one camera.
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <dlfcn.h>
+#include <math.h>
 #include "audio_process.h"
 
 typedef void *(*f_create)(void);
@@ -53,6 +54,13 @@ int main(int argc, char **argv)
 		if (SYM(f_ns_cfg, "ns_set_config")(ns, 16000, nsl) != 0) { fprintf(stderr, "ns_set_config failed\n"); return 1; }
 	}
 	if (hpf_on) SYM(f_hpf_create, "hpf_create")(hst, hst + 8, 0, 0, 8, 8);
+	if (hpf_on && getenv("REPLAY_HPF_HZ")) {   /* gate section 3n: the cutoff designed at 16 kHz in the state's float biquad (hpf_process keeps a design whose b0 is not 0) */
+		float fc = (float)atof(getenv("REPLAY_HPF_HZ")), w0 = 2.0f * 3.14159265358979323846f * fc / 16000.0f;
+		float cw = cosf(w0), alpha = sinf(w0) / (2.0f * 0.7071f), a0 = 1.0f / (1.0f + alpha), bq[7];
+		bq[0] = ((1.0f + cw) / 2.0f) * a0; bq[1] = -(1.0f + cw) * a0; bq[2] = bq[0];
+		bq[3] = (-2.0f * cw) * a0; bq[4] = (1.0f - alpha) * a0; bq[5] = bq[6] = 0.0f;
+		memcpy(hst, bq, sizeof(bq));
+	}
 	if (agc_on) {
 		agc = SYM(f_create, "agc_create")();
 		WebRtcAgcConfig c = { .targetLevelDbfs = 10, .compressionGaindB = 0, .limiterEnable = 1 };

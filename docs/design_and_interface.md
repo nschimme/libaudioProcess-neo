@@ -60,7 +60,7 @@ effect is off by default (the code defaults in `rad_main.c`; note that the comme
 
 ## 4. Repository layout and verification
 - `src/` library; `tests/unit_tests.c` (15 tests; host, ASan/UBSan, and `qemu-mipsel -cpu XBurstR2` in CI); `tests/process_wav.c`, `tests/bench_and_test.c`.
-- `scripts/`: evaluation drivers and harnesses (`ns_driver.c`, `aec_driver.c`, `aec_harness.py`, `score_holdout*.py`, `make_h6.py`, `fetch_holdout.py`, `check_abi.sh`).
+- `scripts/`: evaluation drivers and harnesses (`ns_driver.c`, `aec_driver.c`, `aec_harness.py`, `score_holdout*.py`, `make_h6.py`, `fetch_holdout.py`, `check_abi.sh`, and the field replay `field_replay_driver.c`, `field_replay_report.py`, `field_replay_xval.py`, report-only).
 - `tools/gate/`: the release gate (`run_gate.sh`, `summarize.py`, `known_issues.json`, footprint and QEMU performance tools).
 - `.github/workflows/ci.yml`: `gate-fast`, `gate-aec-real`, `gate-ns-real` against the PR's base ref (moving baseline; gate metrics only, the oracle is a report row), plus a manual `holdout` job.
 - Oracle for "improves on what ships": `475278e` (Thingino pins it), not `main`. Metric: full-length Zimtohrli, delay-compensated; ViSQOL, DNSMOS, AECMOS report-only unless the gate names them.

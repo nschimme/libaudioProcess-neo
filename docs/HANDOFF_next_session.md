@@ -5,6 +5,8 @@ HEAD `226a70d`, **not pushed** (PR #3 on nschimme/libaudioProcess-neo is open; i
 
 
 ## Next session (written 2026-12-09): host replay driver on the field corpus
+**Status (2026-12-09, later): built and run; results in `field_observations.md` §18, defect 27 in the architecture record §4.6.** Left open there: the camera's `ns_level` to policy mapping (§18.6 item 1), a sealed split for the field clips, and more stimuli (wind, louder footsteps). The plan below is kept as written.
+
 **Goal.** Build the host driver that replays stored field recordings through the oracle (`475278e`, what Thingino ships) and this branch, with identical settings, and reports
 per-segment metrics. **Report-only; nothing is pre-registered; no gate changes.** Plan and rules: `docs/field_corpus.md` (§7 use, §8 next steps).
 

@@ -69,5 +69,5 @@ The `ringdump audio2` tap was run on the Noorio T110 (44 s, quiet): it yields cl
 1. Maintainer: choose the storage location and whether a public tier is wanted.
 2. Settle the lossless tap: read the `audio2` `l16` ring (or equivalent) from a camera; capture 60 s quiet and speech with effects off, both pre-encoder and via the AAC path, to **quantify what AAC adds** on this noise (a direct test of how far the AAC-decoded clips can be trusted).
 3. Fetch public-domain speech and CC0 noise for a publishable stimulus set.
-4. Write the replay driver (host) and the report-only metrics; run the existing 19 staged clips as the first smoke test (oracle vs this branch).
+4. ~~Write the replay driver (host) and the report-only metrics~~ **Done 2026-12-09:** `scripts/field_replay_driver.c`, `field_replay_report.py`, `field_replay_xval.py`; results in `field_observations.md` §18.
 5. Record on a windy day and with a loud transient set to complete D10.

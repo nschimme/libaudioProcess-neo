@@ -36,18 +36,18 @@ in two places, fix the owner and cut the other to a link.
 | [product_requirements.md](product_requirements.md) | Requirements (modes, HPF ordering, corpus, selectable NN algorithms with priority, add-ons on SD, placement) and decisions | requirements + decisions |
 | [architecture_v2.md](architecture_v2.md) | Forward architecture: profiles, governor, registry, policy, edge-first placement, phases | proposal |
 | [test_harness_impact.md](test_harness_impact.md) | Proposed harness stages and report-only rows (1-20) | proposal |
-| [field_observations.md](field_observations.md) | Measurements from the maintainer's cameras: sections 1-10 **invalidated** (faulty microphone on the first unit), sections 11-17 valid (Noorio T110): hum, sensor-rate comb, effects A/B, music and speech preservation, lossless tap, scripted take | measurements |
+| [field_observations.md](field_observations.md) | Measurements from the maintainer's cameras: sections 1-10 **invalidated** (faulty microphone on the first unit), sections 11-18 valid (Noorio T110): hum, sensor-rate comb, effects A/B, music and speech preservation, lossless tap, scripted take, host replay of the take through the oracle and this branch | measurements |
 | [field_corpus.md](field_corpus.md) | Capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay; the local corpus and the verified lossless tap | plan + status |
 | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) | Summary of the NN API threads, OGX, `rai`, `rad` taps | external context |
 | [resources.md](resources.md) | Open-source projects and datasets that could help, each tagged checked or from memory | reference (unverified items marked) |
 | [vendor/tassadar_2.1.0_audio_analysis.md](vendor/tassadar_2.1.0_audio_analysis.md) | What the vendor does in the 2.1.0 SDK | analysis |
 | [vendor/ingenic_voxa_vs_audioprocess_vs_mert.md](vendor/ingenic_voxa_vs_audioprocess_vs_mert.md) | One-page comparison, each fact tagged by how it is known | summary |
-| [HANDOFF_next_session.md](HANDOFF_next_session.md) | Working note: the host replay driver session (top), the AEC follow-up (below) | working note |
+| [HANDOFF_next_session.md](HANDOFF_next_session.md) | Working note: host replay driver (done, `field_observations.md` §18; the note keeps the plan), the AEC follow-up (below) | working note |
 | [thingino_ground_truth_brief.md](thingino_ground_truth_brief.md) | First brief | historical |
 
 ## Where the loose findings went
 Items found while writing these documents live with their owner, not here:
-- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL), 26 (HPF fixed 300 Hz/16 kHz design that ignores the caller's cutoff); item 23 (profile path) is closed as not a defect.
+- Code defects and divergences: architecture doc §4.6 items 22 (vendor `set_suppression_level` names not parsed), 24 (AGC `mode` ignored), 25 (`aec_process` does not check `far` for NULL), 26 (HPF fixed 300 Hz/16 kHz design that ignores the caller's cutoff); item 23 (profile path) is closed as not a defect; item 27 (branch NS stuck at unity gain after a leading digital-silence lead-in).
 - Call-site questions (the `hs_process` build list, `drc_eq_set_config` on 2.1.0, AO-side AGC, T10 and the shipped `libimp`): `caller_side_reverse_engineering.md` §8.
 - Stale source-header comments in `src/ns.c` and `src/aec.c` (earlier designs): noted in `design_and_interface.md` §3; update with the next functional change to those files.
 - Harness additions: `test_harness_impact.md`. Shared-NPU, tap-point and classifier questions: `related_raptor_hal_nn_api.md` §4-§5.

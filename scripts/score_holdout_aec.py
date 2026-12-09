@@ -50,17 +50,17 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = 20261203
 CFG = {}
 ERLE_FLOOR = 1.0                      # LSB^2 per sample (section 3h amendment 1 item 3)
-RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000], "H8": [16000, 8000], "H9": [48000, 32000, 16000, 8000]}
+RATES = {"H3": [16000, 8000], "H4": [48000, 32000, 16000, 8000], "H8": [16000, 8000], "H9": [48000, 32000, 16000, 8000], "D1": [16000]}
 MODEL16, MODEL48 = "Run_1663915512_Stage_0.onnx", "Run_1668423760_Stage_0.onnx"
 SCEN = {"farend-singletalk": "st", "nearend-singletalk": "nst", "doubletalk": "dt"}
 SCEN_ORDER = ["farend-singletalk", "doubletalk", "nearend-singletalk"]
-GATED_MOS = {("H3", 16000): MODEL16, ("H8", 16000): MODEL16, ("H9", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
+GATED_MOS = {("H3", 16000): MODEL16, ("H8", 16000): MODEL16, ("H9", 16000): MODEL16, ("D1", 16000): MODEL16}                                  # AECMOS rows that are gated (H4 is report-only, section 3e amendment)
 A13_ROWS = {("H4", 16000)}            # section 3i A13: H4 at 16 kHz is also gated for H-A1 and H-A2 (explicit view; the 3e labels above are kept)
 DT_OTHER_GUARD = -0.15                # section 3i amendment 3: lower bound of the double-talk other-DMOS delta alone
 ABS_RATES = (32000, 48000)            # the oracle writes uninitialised memory there (section 4.6 item 15): candidate only, absolute figures
 MOS_MODEL = {("H3", 16000): MODEL16, ("H3", 8000): MODEL16, ("H4", 48000): MODEL48, ("H4", 32000): MODEL48,
              ("H4", 16000): MODEL16, ("H4", 8000): MODEL16, ("H8", 16000): MODEL16, ("H8", 8000): MODEL16,
-             ("H9", 48000): MODEL48, ("H9", 32000): MODEL48, ("H9", 16000): MODEL16, ("H9", 8000): MODEL16}
+             ("H9", 48000): MODEL48, ("H9", 32000): MODEL48, ("H9", 16000): MODEL16, ("H9", 8000): MODEL16, ("D1", 16000): MODEL16}
 GATED_ERLE = {("H3", 16000), ("H3", 8000), ("H8", 16000), ("H8", 8000), ("H9", 16000)}
 SET_LABEL = {"H8": "H-A4", "H9": "H-A5"}          # section 3i: H8 and H9 verdicts carry the gate name instead of H-A1/H-A2/H-A3
 # Per-clip cap on M2 (dB) in the gated echo measure: docs/quality_gate_proposal.md section 3i, "Bound" bullet (maintainer's decision
@@ -275,7 +275,7 @@ def job(args):
             n0 = min(len(lpb), len(mic))
             lpb, mic = lpb[:n0], mic[:n0]
         L = len(mic) / fs
-        start_s = portion_start(row["subset"], L, notes)
+        start_s = float(row["scored_from_s"]) if row.get("scored_from_s") not in (None, "") else portion_start(row["subset"], L, notes)   # D1: explicit (gate section 3r amendment 1)
         scen = SCEN[row["subset"]]
         lpb_r, mic_r = to_i16(rs(lpb, rate, fs)), to_i16(rs(mic, rate, fs))
         n = len(mic_r)
@@ -331,7 +331,8 @@ def load_pairs(data, name):
         if len(g) != 2 or set(r) != {"mic", "lpb"} or sub not in SCEN:
             bad.append((sub, pid))
             continue
-        rows.append(dict(set=name, subset=sub, pair=f"{sub}/{pid}", lpb=f"{data}/{name}/{r['lpb']}", mic=f"{data}/{name}/{r['mic']}"))
+        rows.append(dict(set=name, subset=sub, pair=f"{sub}/{pid}", lpb=f"{data}/{name}/{r['lpb']}", mic=f"{data}/{name}/{r['mic']}",
+                         scored_from_s=(g["scored_from_s"].iloc[0] if "scored_from_s" in g.columns else "")))
     return rows, bad, skipped
 
 

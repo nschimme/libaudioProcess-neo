@@ -147,3 +147,23 @@ Band power change against the mean of the two raw clips (dB; negative = attenuat
 
 **What is still missing:** the noise-only effects A/B on this camera (hum/comb against the effects), speech content, the sub-stream frame-rate test, and a thumping reproduction. A stimulus with speech and with transients (footsteps, vehicle) would test S12 properly.
 
+## 13. Noise-only effects A/B and sub-stream test on 192.168.0.74 (2026-12-09)
+**Quiet room** (music stopped), 40 s per condition from go2rtc, effects switched with `raptorctl rad set-*` and restored to off after each step (verified). **Line levels are absolute (dBFS) because the local floor itself moves with the effects.** The 120 Hz hum varies by itself: the two raw clips (60 s earlier, 40 s later) differ by **8 dB** at 120 Hz (-49.1 and -57.2 dBFS), so only changes larger than that mean anything for the hum.
+
+| Condition | rms | 120 Hz line (dBFS) | Comb lines (29.85 Hz x 7..16) mean level (dBFS) and prominence | floor 2-8 kHz |
+|---|---|---|---|---|
+| raw (2 clips) | -43.2 / -44.6 | -49.1 / -57.2 | -77.4 / -78.5; 16.2 / 13.6 dB | -58 |
+| HPF on | -49.5 | **-78.0** | -80.7; 14.4 dB | -59 |
+| NS level 1 | -56.9 | -76.2 | **-88.8**; 15.5 dB | **-71** |
+| NS level 3 | -56.9 | -77.8 | -89.6; 14.7 dB | -71 |
+| AGC on (target 10 dBFS) | -47.0 | -73.1 | -79.7; 14.6 dB | -61 |
+
+- **HPF** removes the 120 Hz hum by 21-29 dB in level (it sits inside the HPF's skirt) and barely touches the comb (2-3 dB at 209-478 Hz).
+- **NS** lowers the comb and the floor together by about 11-13 dB, so the **comb keeps its prominence (about 15 dB)** against the floor; it also lowers the hum line by roughly 19-28 dB (the NS floor is 12 dB here plus its low-frequency behaviour), but the hum's own variability (8 dB) limits how precisely this can be stated. Levels 1 and 3 are again nearly identical in a noise-only room.
+- **AGC** does not remove tonal noise (levels within the clip-to-clip variation, comb unchanged).
+- **None of the upstream effects separates the stationary lines from the floor:** NS attenuates them with everything else, HPF only the lowest. This repeats, on a valid unit, the conclusion drawn earlier on the invalidated one (section 9).
+
+**Sub-stream test (answers the open question of section 9).** The sub-stream frame rate was changed from **5 to 10 fps** at runtime (`raptorctl rvd set-fps 1 10`), a 60 s clip recorded, and the sub stream then **restored to 5 fps** (go2rtc delivered the sub stream again; `config set stream1 fps` was set back to 5, nothing saved to disk). Result: the 29.85 Hz comb is **unchanged** (mean prominence 16.6 dB against 16.2 and 13.6 dB for the raw clips; higher harmonics 388.1 and 179.2 Hz visible) and **no new lines appear on the 10.08 Hz or 5.04 Hz grids** (mean prominence 7 dB, the same as the unaffected baseline). **The comb is therefore not produced by the sub stream.** Together with its fundamental matching the main-stream frame rate (29.85 Hz against 29.92 fps measured) and, on the other unit, following the main frame rate when changed from 30 to 25 fps, the **main-stream/ISP frame clock is the best-supported source**; a change of the main frame rate on this unit (for example 30 to 25 fps, or `set-sensor-fps`) would confirm it.
+
+**Side effect to note:** changing the sub-stream rate made the go2rtc `upstairs_sub` stream stall until the rate was restored; Frigate's detect input (the sub stream) may have been interrupted during the test.
+

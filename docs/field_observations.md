@@ -1,7 +1,6 @@
 # Field observations: noise in recordings from the maintainer's cameras (legacy chain active)
 
-**Owner of:** measurements taken from real camera recordings, their method, caveats and the hypotheses they support. Written 2026-12-09. **These are residual-noise
-observations after the legacy `libaudioProcess` (WebRTC-based) chain**, which the maintainer states was already filtering; they are not raw self-noise. The analyst cannot
+**Owner of:** measurements taken from real camera recordings, their method, caveats and the hypotheses they support. Written 2026-12-09. **Correction (section 7): the recorded camera was running with no libaudioProcess effects at all, so these clips are close to raw (ADC front end and AAC only).** An earlier version of this page treated them as residual noise after the legacy chain, on the maintainer's statement. The analyst cannot
 listen: everything below is numeric (spectrum, level, envelope statistics), so perceptual descriptions ("rhythmic", "thumping") are the maintainer's, not confirmed here.
 No audio or video from the cameras is stored in the repository.
 
@@ -48,3 +47,16 @@ No audio or video from the cameras is stored in the repository.
 5. **Audio configuration limits for classifiers:** `sample_rate = 16000` (default) and AAC at the configured bitrate mean a 16 kHz stream (consistent with the measured 16 kHz AAC); a classifier needing 48 kHz would need `sample_rate` raised and a codec/bitrate that carries it, which is a camera configuration choice.
 
 **New open questions:** (a) the live effect flags of the recorded camera; (b) a recording after changing the frame rate (test in item 4); (c) the originally requested raw-vs-processed A/B with the effects explicitly set on and off; (d) the timestamp or camera where the thumping is audible.
+
+## 7. Camera inspected over SSH (read-only, maintainer-authorised, 2026-12-09)
+Camera `192.168.0.39` is the Frigate camera **front_door** (the one with the 30.02 Hz comb): a **Wyze Cam v3** (`ing-wyze-cam3`, T31, sensor GC2053), Thingino "Figata", kernel 3.10.14 ISVP, audio driver V20-20200426a, Raptor daemons running (`rvd`, `rad`, `rsd`, `rod`, `rhd`, `ric`, `rwd`). Nothing on the camera was changed.
+- **`rad status`:** `{"ai_enabled":true,"codec":"aac","sample_rate":16000,"volume":80,"gain":25,"muted":false,"ao_enabled":true,"ao_volume":60,"ao_gain":22,"aec":false,"ns":false,"hpf":false,"agc":false}`. The live `[audio]` section in `/etc/raptor.conf` (modified 2026-12-07) is exactly the four uncommented lines already pasted.
+- **`libaudioProcess.so` is not loaded:** `/proc/<rad>/maps` has no `libaudioProcess` (also not in `rvd`, `rsd`). The file exists (75,056 bytes, md5 `49b387fa2f0e4e77752537f18708124f`, dated 2026-12-03; the size is in the range of the WebRTC-wrapping build, not this branch's), but with every effect disabled `libimp` never opens it.
+- **Conclusion:** the earlier statement "the legacy library was already filtering" does **not** hold for this camera. The recordings analysed here are effectively **raw**: ADC and audio driver, `libimp`, AAC. The 30 dB cut below 50 Hz (finding 4) is therefore a hardware/driver DC blocker or high-pass, not an effect of this library or the legacy one.
+- **Video timing:** `rvd status`: main stream 1920x1080 HEVC at **30 fps, GOP 30** (one keyframe per second), sub stream 1280x720 at **5 fps, GOP 10**; the sensor GC2053 runs the ISP at 30 fps. This confirms the camera's 30 fps for finding 3.
+- **Revised reading of the findings:** the 60/120 Hz mains lines and the 30.02 Hz-spaced comb are **raw hardware noise** (power supply and mic bias pick-up, and a frame-synchronous source), not residue of a failed suppression. The rhythm the maintainer hears is, on this camera, hardware or the encoder: **candidate periodicities to check against the sensor/encoder timing: 30 Hz (frame), 1 Hz (keyframe, GOP 30), 5 Hz (sub stream), about 9.8 Hz (Wi-Fi beacon interval 102.4 ms, a classic source of rhythmic RF buzz)**. In the 18 clips the modulation analysis showed no stable rate at 1 or 5 Hz; one clip pair peaked near 10.0-10.3 Hz (weak, 2-4 x the median), which is within the range of the beacon rate but is **not** evidence by itself.
+- **Not done (would change the camera's state, so not run without permission):** changing the frame rate to test the comb; switching NS/HPF/AGC on with `raptorctl` for an A/B recording; recording a clean RTSP capture.
+
+## 8. Consequence for the project
+- **The reference situation for Mode 1 is "effects off"**, which is also Raptor's code default: the camera's raw noise (hum, comb, the audible rhythm) reaches users **unfiltered today**, so any improvement (hum/comb notch, thump and wind handling) is measured against raw audio, not against the legacy chain. The oracle comparison of the gate (legacy WebRTC NS at policy levels) is a different question: how this library compares when a user switches NS on.
+- **The raptor.conf template** (commented `true` examples against `false` code defaults, section 6) misled the discussion; the live camera shows the code defaults.

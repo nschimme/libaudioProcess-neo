@@ -593,6 +593,29 @@ Margins are the gate's existing ones: ERLE and M2 3 dB, near-speech gain 1.0 dB,
 4. If **both are disqualified**, neither is adopted and the result goes to the maintainer.
 **Limits stated in advance.** The harness's echo model and the TCD-VoIP speech are not a camera's loudspeaker path; on-device AEC runs do not exist (`quality_gate_proposal.md` §6, the oracle's AEC has never run on a camera either). Both builds are scored on development data only; any later adoption claim needs fresh held-out sets (§3h, ICASSP 2021/2023 blind sets) under a rule written first.
 
+**Result of §3l (run 2026-12-09, after the rule was committed; N = this repository's AEC at `a2712ab`, M = OpenIMP's AECM through `../openimp/tests/audio/aec_shim.c`; development data only; nothing tuned).** Harness: `scripts/aec_harness.py --round2`, FA/MK, 8 instances, `--jobs 4`, 64 s. Scorer: `scripts/score_holdout_aec.py --sets H3,H4`, 4 800 (pair, rate) jobs, 570 s, 0 failures. Files and logs are outside git under `~/.cache/libaudioprocess-holdout/aecm_vs_n/`. Medians, N / M:
+| Group | Measure | N | M |
+|---|---|---|---|
+| P | double-talk near-speech gain, synthetic grid (dB) | -0.3 to +0.2 | **-4.1 to -7.4** |
+| P | double-talk near-end quality (AECMOS other, H3 16 kHz / H4 16 kHz / H3 8 kHz / H4 8 kHz) | 3.23 / 3.17 / 3.19 / 2.98 | **1.79 / 1.87 / 2.04 / 2.26** (deltas -1.44, -1.30, -1.15, -0.72) |
+| P | near-end single talk, AECMOS other (H3 16 / H4 16) | 4.10 / 4.04 | 3.76 / 3.25 (deltas -0.33, -0.79) |
+| P | no-echo loopback with speech or music, AECMOS other (synthetic) | 3.17 / 3.13 | **1.98 / 2.01**; Zimtohrli against the microphone about 4.99 / 2.2-3.4 |
+| P | silent far end, level change (dB) | -0.0000 | -0.07 |
+| E | steady ERLE, noise-free, synthetic (dB) | 58.3-58.6 | 39.2-41.6 |
+| E | steady ERLE, far end at -45 dBFS (A12) | 38.6 (16 kHz), 38.7 (8 kHz) | **0.07 / 0.91** |
+| E | convergence, noise-free (s) | 0.00-0.25 | 0.00-5.75 |
+| E | path change 100 to 40 ms, reconvergence (s) | 0.25 | 3.62 |
+| E | far-end echo DMOS, H3 16 kHz / H4 16 kHz (st) | 3.93 / 4.02 | 4.03 / 3.99 (H3 lb +0.21, H4 lb -0.16) |
+| E | double-talk echo DMOS, H3 16 / H4 16 | 4.03 / 3.92 | 4.35 / 4.27 (+0.31, +0.35) |
+| E | uncapped M2 on H3 (16 kHz / 8 kHz) | 39.6 / 41.7 | 45.0 (H4) / 53.2 |
+| R | divergence stimuli, worst 500 ms window against the mic (dB) | -20 to -24 | -0.07 to -0.29 (no growth); steady ERLE on the tone stimulus 0.1 dB |
+| C | heap after create (B) | 245 760 | 29 900 (8 kHz), 30 256 (16 kHz) |
+| C | `.text` MIPS -Os (B) | 16 320 (`aec.c` only) | 31 424 (`openimp_aec.c` with the WebRTC sources) |
+| C | rates served | 8, 16, 32, 48 kHz | 8 and 16 kHz; **none at 32 and 48 kHz (echo DMOS 1.6-2.0, ERLE 0 dB)** |
+| C | cycles per frame | not measured (the gate's howvec QEMU is not built in this session) | not measured |
+**Rule applied.** M is **disqualified by group P**: near-end speech is attenuated by 4-7 dB in double talk on the grid and the near-end AECMOS drops by 0.3-1.4 points on real recordings, against margins of 1.0 dB and 0.1 points; it also does not cancel at all at a low far-end level (A12) and serves only 8 and 16 kHz. N is not disqualified: it passes the steady-state no-echo level (±0.5 dB), A7 and A8. **N is chosen** for OpenIMP's DMIC and AI paths by the rule. Group E is mixed and is stated without spin: on the synthetic grid N cancels far deeper (58 against 40 dB steady ERLE), on the real recordings M removes more echo (double-talk echo DMOS +0.3, higher uncapped M2) at the price of the near-end speech.
+**What this does not say.** N is **not a release candidate as it stands**: defect 16 (the start-up gate that cuts the near speaker when the loopback is low-level, §4.6 item 16) is still open and visible here as a whole-stream level loss of 1.4-2.6 dB on no-echo speech or music loopbacks (both builds: M -1.9 / -2.6 on the same streams) and in the AECMOS near-end figures; fixing it comes before any shipping claim, then the §3l measures are repeated for N and the counted rounds of §3h/§3i apply. Cycles are unmeasured for both. Real-recording echo quality of N, not only M, is limited by that gate. The AECM figures are for OpenIMP's configuration as shipped (echo mode 3, comfort noise off, reference delay 0); tuning it was not part of this comparison and would need a new rule and a new count.
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

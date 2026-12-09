@@ -17,6 +17,7 @@ Section 9 lists the decisions the maintainer has to make.
 | N6 | Heuristics that stay maintainable: the NS/AEC history is a series of guards added one at a time (§4.6 items 8-21) | the defect list itself |
 | N7 | Observability for tuning and regression (levels, ERLE, delay, speech state), as the vendor's VOXA exposes | vendor analysis §2 |
 | N8 | Support audio consumers that are not speech calls (event and species classifiers) | `related_raptor_hal_nn_api.md` §4 |
+| N10 | **Selectable algorithms (classical and NN) with configurable priority**, several output profiles, degradation under a budget, configurable by users | `product_requirements.md` R8-R10, S1-S13 (maintainer input; not yet reflected in sections 4-8) |
 | N9 | **Two operating modes** (environment preservation for recording, speech isolation for intercom) with a simple switch; hum-removing HPF ahead of spectral NS; wind and camera self-noise handling | `product_requirements.md` R1-R4 (one user's input; not yet reflected in the design below) |
 
 ## 2. SoC scope and capabilities
@@ -54,6 +55,8 @@ Capability **tiers** (selected at runtime by a probe, with a safe default):
 - **Clean-room rule** (caller side only), **gate metrics and baseline rule**, **spent splits stay spent**, H6/H7 are the sealed sets for the next NS candidate (design doc §5).
 - **The library runs inside the caller's record thread** and transforms the buffer it is given; it cannot publish rings or own the NPU. Taps and the NN daemon live in `rad`/`libimp`/OpenIMP and Raptor.
 - One shared object for all SoCs (the packaging reality), so SoC specialisation is by **runtime dispatch**, not by separate builds.
+
+**N10.** What it adds to the design: a **resource governor** (per chain: priorities, budgets, degradation ladder, click-free switching) above the stage adapters, a **registry of selectable implementations per stage** (classical, CPU-ML plugin, NPU via the daemon) with a mandatory classical fallback, and **multiple output profiles per capture** in the v2 chain. The governor only controls what runs in the caller's record thread; cross-consumer NPU priority stays in the daemon (`product_requirements.md` S1).
 
 **N9 and the rest of this proposal.** Sections 4-8 were written from N1-N8 and are speech-centric; they do not yet describe the two modes. What N9 changes: a **profile** (mode) becomes an input to the rule tables (section 5): NS floors, time constants, AEC aggressiveness and AGC behaviour are selected per profile, with `speech_isolation` equal to today's tuning and `environment` a new tuned set measured on the R4 corpus; the v2 chain API (section 4, item 5) takes the profile and can order stages (HPF first). In v1 only the application-side preset is possible (`product_requirements.md` §2). Gate and harness consequences are listed there, not here.
 

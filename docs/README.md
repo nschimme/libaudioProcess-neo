@@ -32,7 +32,7 @@ in two places, fix the owner and cut the other to a link.
 | [evaluation_setup.md](evaluation_setup.md) | How the early NS numbers were produced | reference, partly superseded |
 | [test_harness_impact.md](test_harness_impact.md) | Proposed harness stages and report-only rows | proposal |
 | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) | Summary of the NN API threads, OGX, `rai`, `rad` taps | external context |
-| [product_requirements.md](product_requirements.md) | Requirements from users (operating modes, HPF ordering, camera-noise corpus, gates) and their status | requirements (input) |
+| [product_requirements.md](product_requirements.md) | Requirements from users and the maintainer (modes, HPF ordering, corpus, selectable NN algorithms with priority, gates) and their status | requirements (input) |
 | [architecture_v2.md](architecture_v2.md) | Forward architecture proposal for SoC scaling, heuristics, opt-in ML | proposal |
 | [vendor/tassadar_2.1.0_audio_analysis.md](vendor/tassadar_2.1.0_audio_analysis.md) | What the vendor does in the 2.1.0 SDK | analysis |
 | [vendor/ingenic_voxa_vs_audioprocess_vs_mert.md](vendor/ingenic_voxa_vs_audioprocess_vs_mert.md) | One-page comparison, each fact tagged by how it is known | summary |

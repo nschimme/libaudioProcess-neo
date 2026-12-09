@@ -192,8 +192,9 @@ def main():
             res[cn][name]["_overs"] = overs.get(f"{cn}.{name}", 0)
             if cn == "take1" and len(y) >= 100 * FS:
                 res[cn][name]["_recovery"] = recovery_metrics(y, x)
-    json.dump(res, open(corpus + "/replay/results.json", "w"))
-    print("wrote", corpus + "/replay/results.json")
+    tag = os.environ.get("REPLAY_TAG", "")
+    json.dump(res, open(corpus + f"/replay/results{tag}.json", "w"))
+    print("wrote", corpus + f"/replay/results{tag}.json")
 
 
 if __name__ == "__main__":

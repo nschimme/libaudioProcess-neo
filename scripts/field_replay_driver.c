@@ -40,7 +40,13 @@ int main(int argc, char **argv)
 	if (fread(x, 2, n, fi) != n) return 1;
 	fclose(fi);
 
-	void *ns = NULL, *agc = NULL;
+	void *ns = NULL, *agc = NULL, *hum = NULL;
+	typedef void (*f_hum_proc)(void *, int16_t *, int);
+	f_hum_proc hump = NULL;
+	if (getenv("REPLAY_HUM") && dlsym(h, "audio_process_hum_create")) {   /* candidate H (gate section 3m), ahead of NS */
+		hum = ((void *(*)(int))dlsym(h, "audio_process_hum_create"))(16000);
+		hump = (f_hum_proc)dlsym(h, "audio_process_hum_process");
+	}
 	int16_t hst[16] = {0};
 	if (nsl >= 0) {
 		ns = SYM(f_create, "ns_create")();
@@ -62,6 +68,7 @@ int main(int argc, char **argv)
 		const int seq[3][3] = { {0, 1, 2}, {0, 2, 1}, {1, 0, 2} };
 		for (int k = 0; k < 3; k++) {
 			int s = seq[order][k];
+			if (s == 0 && hump) hump(hum, c, N);
 			if (s == 0 && nsl >= 0) {
 				float fi_[N], fo[N]; const float *ip = fi_; float *op = fo;
 				for (int i = 0; i < N; i++) fi_[i] = c[i];

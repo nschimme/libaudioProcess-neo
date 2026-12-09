@@ -1,5 +1,11 @@
 # Field observations: noise in recordings from the maintainer's cameras (legacy chain active)
 
+> **INVALIDATED (maintainer, 2026-12-09): the measurements below are not to be used as findings.** The maintainer reports that the **microphone and speaker of the
+> inspected unit (192.168.0.39, the Frigate camera `front_door`) are faulty**, which can by itself explain the camera-specific hum lines, the frame-clock comb and the
+> effects A/B results; the multi-camera clips of section 1-2 are also declared invalid for now. The page is kept as a **record of method and of what was tried**, and the
+> measurements will be **repeated on 192.168.0.74 (Frigate camera `upstairs`)**, quiet room first, then music. Statements about "raw hardware noise" and the "frame-clock
+> comb" in the sections below are **unconfirmed hypotheses**, not conclusions. The method (spectral line search, 5 Hz-grid comb test, effects A/B) remains reusable.
+
 **Owner of:** measurements taken from real camera recordings, their method, caveats and the hypotheses they support. Written 2026-12-09. **Correction (section 7): the recorded camera was running with no libaudioProcess effects at all, so these clips are close to raw (ADC front end and AAC only).** An earlier version of this page treated them as residual noise after the legacy chain, on the maintainer's statement. The analyst cannot
 listen: everything below is numeric (spectrum, level, envelope statistics), so perceptual descriptions ("rhythmic", "thumping") are the maintainer's, not confirmed here.
 No audio or video from the cameras is stored in the repository.

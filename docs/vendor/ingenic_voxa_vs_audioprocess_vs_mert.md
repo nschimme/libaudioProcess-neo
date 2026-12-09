@@ -7,7 +7,7 @@ binaries in an earlier step that this document set could not re-check; **[unveri
 ## libvoxa.so (new in SDK 2.1.0, T32Pro/T33)
 - Ingenic's own audio DSP, not WebRTC. **[SDK docs]** ("independent audio algorithm solution"). Float code with about 3500 MXU2 SIMD
   ops, so XBurst1 MXU2 parts only (no T21/T23) **[binary, unverified here]**; the SDK docs only say "multiple chip platforms".
-- A pair: `libvoxa.so` (algorithm core, 360 KiB, libc/libm only **[binary, unverified here]**) plus `libaudio.so` (IMP glue:
+- A pair: `libvoxa.so` (algorithm core, 368,896 B = 360 KiB in the 2.1.0 glibc build, checked with `ls`; libc/libm only **[binary, unverified here]**) plus `libaudio.so` (IMP glue:
   `IMP_AI_VOXA_*` / `IMP_AO_VOXA_*`, profile loader, tuning server on :9000, PCM dumps **[SDK docs]**).
 - `libimp` has four weak hooks (`imp_voxa_provider_attach` and three dump/tuning ones, not the VOXA API itself): VOXA turns on only if the app loads `libaudio.so`, otherwise `libimp` still `dlopen`s `libaudioProcess` **[verified in the 2.1.0 `libimp`, 2026-12-09]**. The SDK docs say only that `libimp` need not be replaced "when the VOXA integration
   interfaces remain compatible".

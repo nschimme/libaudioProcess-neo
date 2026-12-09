@@ -1,6 +1,6 @@
 # Brief: ground truth for how Thingino calls libaudioProcess
 
-> **Status (2026-12-09):** historical first brief. "Still open" items 1 and 3 are resolved (38-build sweep, no multi-band caller; see `caller_side_reverse_engineering.md`); item 2 and 4 remain open. The 2.1.0 `libimp` was also read (that document, section 7).
+> **Status (2026-12-09): historical.** This was the first brief on the ABI questions. Everything it settled is carried into `caller_side_reverse_engineering.md` (method, 38-build sweep, 2.1.0 `libimp`) and `modern_replacement_architecture.md` §2.1; "Still open" items 1 and 3 are resolved there, item 2 (`frame[3]`) and 4 (mode 4) remain open. Kept for provenance only; do not extend it.
 
 Purpose: settle ABI questions from primary sources instead of second-hand reports. This records what has been settled and what
 is left, so the work can continue in a fresh session without the history of the noise-suppression work.

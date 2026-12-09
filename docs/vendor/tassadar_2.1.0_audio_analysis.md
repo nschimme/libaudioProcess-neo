@@ -97,7 +97,7 @@ MERT (optionally MERT front end + VOXA back end); else VOXA; Audio1.0 only as a 
 - Version coupling is strict (Uranus, op lib, `tnpu.ko` 0x010216 vs 0x02011x are not interchangeable); the TNPU driver needs a CMA pool
   (`cma_pool_size`), so audio models also consume reserved memory. FASTAI loads a model from reserved memory (`model_path "@resv"`).
 - Nothing in the docs read so far describes a scheduler or priorities between audio and video inference; MERT's 40 ms frame and the
-  video detectors' tens of ms per run make that an application problem. See `../related_raptor_hal_nn_api.md` section 4.
+  video detectors' tens of ms per run make that an application problem. See `../related_raptor_hal_nn_api.md` §3.
 
 ## 5. The vendor's own documentation of `webrtc_profile.ini` (`AEC Tuning Guide.md`, 2026-06-15)
 
@@ -114,7 +114,7 @@ Consequences found while reading it:
 - **Defect 22 (logged in the architecture doc §4.6, open):** `src/config.c` does not recognise the five `set_suppression_level` names.
 - The AGC/NS/HP/VAD and the `_AI`/`_AO` sections are not parsed by this library; they are read elsewhere (`libimp`/the application
   decides how they map to `agc_set_config` / `ns_set_config`). Default AGC target here (4 dBFS, gain 15) differs from the Raptor `rad` defaults (target 10 dBFS, gain 0), which are the application's choice. [unverified which component consumes them]
-- The guide's `set_mode` default is `kFixedDigital`, but `libimp`'s `agcMode` global starts at 2, which `src/agc.c` names AdaptiveDigital. The INI default and the `libimp` default therefore do not obviously agree; which one the INI value maps to is [unverified]. `src/agc.c` stores `mode` and does not use it.
+- The guide's AGC `set_mode` default is `kFixedDigital`. In the WebRTC enum of the oracle (`475278e`, `gain_control.h`) that is 3, while `libimp`'s `agcMode` global starts at 2 (AdaptiveDigital). Which one the INI value reaches is [unverified] (no consumer of the `[AGC]` section was found in the library). `src/agc.c` stores `mode` and ignores it (architecture doc §4.6 item 24).
 
 ## 6. Implications for libaudioProcess-neo
 
@@ -127,11 +127,11 @@ Consequences found while reading it:
 | Benchmarks for our gate | The vendor's resource table (17.6 % CPU, 852 KB for the full 3A VOXA at 16 kHz on T33) is a plausibility reference for the performance budget; the gate stays pinned to oracle `475278e`. VOXA's ERLE/delay metrics are **report-only** ideas for the AEC harness (pre-registered gate metrics are not to be replaced). |
 | Clean-room | Everything here is public documentation and tool source. Reading VOXA/libaudio/libvoxa binaries is a separate decision and has not been taken. |
 
-## 6a. Verified in the 2.1.0 `libimp` (caller-side read, 2026-12-09)
+## 6a. Verified in the 2.1.0 `libimp` (caller-side read, 2026-12-09; the full record is `../caller_side_reverse_engineering.md` §6)
 
 Scope: `libimp.so` (glibc and uclibc builds, one per libc, built from `isvp_t32p`, not stripped) disassembled; `libaudio.so` and
 `libvoxa.so` only through `readelf` symbol/dynamic listings; `libaudioProcess.so` only hashed. Detail in
-`../caller_side_reverse_engineering.md` §7.
+`../caller_side_reverse_engineering.md` §6.
 
 - **Weak link: confirmed in effect, mechanism corrected.** `libimp` neither exports nor imports any `IMP_AI/AO_VOXA_*`; those 26
   functions live in `libaudio.so`, which needs `libvoxa.so`. `libimp` has **four WEAK undefined hooks** (`imp_voxa_provider_attach`,

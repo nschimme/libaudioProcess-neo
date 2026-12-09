@@ -1,7 +1,7 @@
 # Evaluating the noise suppressor: setup and rules
 
 How the quality numbers in `docs/modern_replacement_architecture.md` §4.5 were produced, so they can be reproduced. This is a
-description of the method; the proposed CI gate is a separate draft.
+description of the method of the early NS evaluation; the rules in force are in `quality_gate_proposal.md` (the release gate, wired into CI, §3j). Where the two differ the gate document wins (for example, the 8 CI gate clips below are no longer the gate: CI uses the D1 development set and the AEC harness).
 
 ## Metric rules
 - **Trusted metric: Zimtohrli, full length, delay-compensated.** Zimtohrli does no alignment of its own: a clean clip delayed by 96

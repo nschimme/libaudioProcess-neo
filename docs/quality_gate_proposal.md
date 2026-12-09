@@ -1,6 +1,16 @@
 # Release gate: quality, footprint, performance (wired into CI from 2026-12-04, §3j)
 
-Status: draft. No candidate is scored with this rule until it is approved. The thresholds were chosen after the
+Status (2026-12-09): the rule set is **in force and wired into CI** (maintainer's decision 2026-12-04, §3j; `tools/gate/run_gate.sh`). The file name says
+"proposal" for historical reasons and is kept because scripts and `tools/gate/known_issues.json` cite it by name and section number: **do not renumber
+sections or rename this file**. The sections were written in order as the rounds happened, so rules (§1-§5, §3a-§3j) and dated records (§6-§9) are interleaved by
+design. The line "No candidate is scored with this rule until it is approved" below was true of the first draft only.
+
+Contents. **Rules:** §1 metric, §2/§2a what is scored and the development set, §3 blocking rule, §3a footprint, §3b performance, §3c FPU numerics,
+§3d decision, §3e public held-out sets (H1-H9), §3f NS round 3, §3g fresh held-out sets, §3h AEC round 1, §3i AEC round 2, §3j CI. **Context:** §4 report-only,
+§5 validating the gate, §7 known limits. **Records:** §6 where the build stands (AEC rounds), §8 footprint and performance measurements, §9 held-out scoring of the NS release
+candidate G3. Spent and sealed sets: `design_and_interface.md` §5.
+
+(First-draft status line, superseded:) Status: draft. No candidate is scored with this rule until it is approved. The thresholds were chosen after the
 current results were known, so they are justified from the project goal (match or improve on the original, no
 catastrophic rows) and not tuned to the current build. Where the current build misses a criterion it is stated in §6.
 

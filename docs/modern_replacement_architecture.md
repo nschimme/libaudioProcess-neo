@@ -2,16 +2,19 @@
 
 ## 1. Executive Summary & Motivation
 
-`libaudioProcess-neo` currently serves as a 74 KB drop-in C11 replacement for Ingenic's proprietary 510–733 KB `libaudioProcess.so`. While the custom modules (`biquad.c`, `hpf.c`, `lpf.c`, `drc.c`, `eq.c`, `howling.c`) are lightweight and highly optimized, the vendored WebRTC M47 subsystem (`src/webrtc/`):
-- Accounts for **> 80% of total binary footprint** (~60 KB of 78 KB).
-- Relies on 2008-era fixed-point subband splitters (`splitting_filter.c`) and legacy code originally designed for desktop PC voice chat.
-- Carries legacy code complexity (over 20,000 lines across WebRTC AEC, AGC, and NS).
+> **Document status (2026-12-09).** This is the **record** of the modernisation: the original motivation, the ABI contract as it was derived, the
+> oracle criteria (§4.2-§4.4, frozen) and the per-module findings. Sections 3.1-3.3 are the **original design proposals**; the code was built
+> differently in places, and `design_and_interface.md` describes what is built. Defects live only in §4.6. The current contract summary is
+> `design_and_interface.md`; evidence for the caller side is `caller_side_reverse_engineering.md`.
 
-By designing modern, clean-room C11 replacement algorithms using a **black-box oracle strategy**, we can:
-1. Maintain **ABI compatibility** with Ingenic's `libimp.so`: the 19 symbols and frame formats that `libimp` resolves with `dlsym` (see §2.1). The library currently exports 31 symbols; the extra exports are ignored by `libimp` and are not part of the contract.
-2. Keep the AEC configuration compatible with `webrtc_profile.ini`: `libimp` hands the full path of the INI file (`<dir>/webrtc_profile.ini`, default `/etc/webrtc_profile.ini`) to `audio_process_aec_create`, and neo parses only `[Set_Far_Frame]`, `[Set_Near_Frame]` and `[AEC]`. The INI schema is owned by neo; the legacy `[AGC]`, `[HP]`, `[LE]`, `[NS]` and `[VAD]` blocks are ignored (AGC/NS/HPF settings reach the library through `libimp` calls driven by `raptor.conf`).
-3. Drop binary size by another ~50% (from 78 KB down to **~35 KB**).
-4. Substantially reduce CPU utilization on Thingino MIPS32r2 and RISC-V camera SoCs while achieving superior audio clarity and faster convergence.
+`libaudioProcess-neo` is a clean-room C11 replacement for Ingenic's proprietary `libaudioProcess.so` (510-733 KB in the vendor builds). Before this
+work the repository wrapped a vendored WebRTC M47 subsystem (`src/webrtc/`, the build Thingino pins as the oracle `475278e`): over 80 % of its
+footprint and tens of thousands of lines of 2008-era code (subband splitters, legacy fixed-point AEC, AGC and NS) designed for desktop voice chat.
+The WebRTC code is gone from this branch; the modules are rewritten against a **black-box oracle strategy**:
+1. Maintain **ABI compatibility** with Ingenic's `libimp.so`: the 19 symbols and frame formats that `libimp` resolves with `dlsym` (see §2.1). The library exports 31 symbols; the other 12 are ignored by the vendor `libimp` and are not part of the contract (the 2.1.0 `libimp` resolves 27 names in total, `caller_side_reverse_engineering.md` §7).
+2. Keep the AEC configuration compatible with `webrtc_profile.ini`: `libimp` hands the full path of the INI file (`<dir>/webrtc_profile.ini`, default `/etc/webrtc_profile.ini`) to `audio_process_aec_create`, and neo parses only `[Set_Far_Frame]`, `[Set_Near_Frame]` and `[AEC]`. The INI schema is owned by neo; the legacy `[AGC]`, `[HP]`, `[LE]`, `[NS]` and `[VAD]` blocks are ignored (AGC/NS/HPF settings reach the library through `libimp` calls driven by the application's configuration).
+3. Reduce footprint: measured against the oracle (gate doc §8b, candidate `136a845`, MIPS): `.text` 74,406 → 35,216 B (0.47), NS heap 27,156 → 7,756 B, stripped `.so` 76,360 → 36,984 B. The AEC rounds since then made the AEC larger; the current figures against the base branch are tracked by the CI gate (gate doc §3j).
+4. Reduce CPU: estimated cycles per 10 ms frame at that commit were 1.8-2.4x lower than the oracle for NS, AGC and AEC (gate doc §8b); the current figures are the CI gate's (P1 rule: no module slower than the baseline).
 
 ---
 
@@ -64,7 +67,9 @@ Provenance is tagged on each item: **[vendor binary]** means read from the calle
 
 ## 3. Replacement Algorithm Specifications
 
-### 3.1 Modern Automatic Gain Control (AGC)
+### 3.1 Modern Automatic Gain Control (AGC): original proposal
+
+> As built: `src/agc.c` is a fixed-point streaming peak-envelope follower (see `design_and_interface.md` §3 and §4.8 below), not the RMS/lookahead design proposed here.
 
 #### Legacy WebRTC Limitations
 - WebRTC legacy AGC divides audio into multiple sub-bands using quadrature mirror filters, tracks digital and analog stage levels independently with heavy lookup tables, and introduces latency and CPU overhead.
@@ -82,7 +87,7 @@ Provenance is tagged on each item: **[vendor binary]** means read from the calle
 
 ---
 
-### 3.2 Modern Noise Suppression (NS)
+### 3.2 Modern Noise Suppression (NS): as built
 
 #### Legacy WebRTC Limitations
 - Requires subband splitting (`splitting_filter.c`), multi-band quantile noise tracking, and complex decision-directed a priori SNR estimation, taking > 3,500 lines of code and high memory bandwidth.
@@ -99,7 +104,9 @@ The first design proposed here (minimum-statistics tracking with a fixed over-su
 
 ---
 
-### 3.3 Modern Acoustic Echo Cancellation (AEC)
+### 3.3 Modern Acoustic Echo Cancellation (AEC): original proposal
+
+> As built: a two-path PBFDAF with a coherence suppressor and **no hard double-talk freeze** (§4.6 items 14-19, gate doc §6); partitions are 32, not 4-8. Read this section as the starting point only.
 
 #### Legacy WebRTC Limitations
 - Employs 12 partitioned time/frequency NLMS blocks, multi-subband cross-correlation delay estimators, and coarse non-linear suppression (NLP).
@@ -346,6 +353,8 @@ Defects found while checking the modernisation. They are quality bugs, not accep
 21. **FIXED (AEC round 2 step 8), diagnostics only: the `AEC_DIAG` trace printed dead columns.** The copy, reset, `c_de`, `c_xd` and hard-state columns were never assigned (the move and wipe paths did not set their flags), so traces showed no wipes or delay moves where they happened (H3 clip BYRb's delay shifts read as "never fired"). Fix: the flags are set in `aec_move_taps` and `aec_wipe` and the coherence columns assigned; without `AEC_DIAG` the host and MIPS objects are identical to before (disassembly and `.rodata` compared), and the `AEC_DIAG` build gives byte-identical output.
 22. **OPEN, found by reading the vendor tuning guide (2026-12-09), config parser, not yet fixed: the documented `set_suppression_level` values are not parsed.** The vendor `AEC Tuning Guide` (Tassadar SDK 2.1.0, `webrtc_profile.ini`) lists `kLowSuppression`, `kModerateSuppression`, `kHighSuppression`, `kMoreSuppression`, `kMostSuppression` (default `kModerateSuppression`). `parse_suppression_mode` in `src/config.c` recognises only a string containing "Aggressive" (mode 2) or "Conservative" (mode 0); every vendor value falls through to mode 1, so a profile asking for `kMostSuppression` or `kLowSuppression` silently runs at moderate. The numeric `set_suppression_mode` key is accepted as-is, and the result depends on which of the two keys appears last. Fix: map the five names (and keep the legacy spellings), decide how they relate to `nlp_mode` 0-2 in `src/aec.c`, add a unit test, and check the other documented keys against the parser (`set_log_interval`, `aec_mode` values `dtd_debug`/`sup_debug`/`can_debug`/`dev_debug`, `set_far_pow_thd` default 800000.0). Source: `docs/vendor/tassadar_2.1.0_audio_analysis.md` §5.
 23. **NOT A DEFECT (resolved 2026-12-09, caller side, 2.1.0 `libimp`); a documentation error corrected here: `profile_path` is the full file path, not a directory.** `IMP_AI_Set_WebrtcProfileIni_Path(dir)` (public docs: "sets the directory where webrtc_profile.ini is located") does `access(dir)` then `snprintf(buf, 128, "%s/%s", dir, "webrtc_profile.ini")` into a global buffer, and `IMP_AI_EnableAec` (AI site 0x17a2c4) passes that same buffer as the second argument of `aec_create`; the library has the string `/etc/webrtc_profile.ini` for the default. `config_load`'s direct `fopen` is therefore correct. Read from branch/register structure on one build (T32Pro/T33 2.1.0); the NULL-path default branch was not decoded. Separately: `AGC mode` is stored but unused in `src/agc.c`.
+24. **OPEN, behavioural divergence from the oracle (found 2026-12-09): the AGC `mode` argument is stored and never used.** The oracle (`475278e`, `gain_control.h`) defines 0 Unchanged, 1 AdaptiveAnalog, 2 AdaptiveDigital, 3 FixedDigital and changes the processing by mode (`analog_agc.c`: FixedDigital reinterprets `compressionGaindB` as the analog target and uses a fixed gain; AdaptiveAnalog adjusts the mic level). `src/agc.c` stores `mode` (default 2) and one code path serves all. `libimp` passes the literal 2 at 42 of 63 call sites (21 untraced) and `IMP_AI_SetAgcMode` accepts 0-3, so modes 1 and 3 are reachable by an application. The vendor INI default for AGC is `kFixedDigital`, which this library cannot honour. To do: measure what the oracle does in modes 1 and 3, decide the behaviour (document as unsupported or implement), add a test.
+25. **OPEN, latent, not observed in callers (found 2026-12-09): `audio_process_aec_process` dereferences `frame->far` without a NULL check** (`src/aec.c`, `far_ptr[i]`). The 2.1.0 `libimp` was read and does not call with a NULL `far` at the AI/DMIC sites (guarded by a branch on the far/ref enable words; moderate confidence), but the first ground-truth brief recorded "null = skip" for the caller side. A guard is two lines; add it with a unit test.
 
 **Process.** Every module evaluation (AGC, AEC, and any later change) includes a defect sweep next to the quality scores: call-size independence (80, 160 and 480 samples per call), digital silence, full-scale input, 8 and 16 kHz, state reset, and in-place use. Every defect found goes in this section whether or not it is a regression.
 

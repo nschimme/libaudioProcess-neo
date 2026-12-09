@@ -545,6 +545,42 @@ The known-item values for compiler-sensitive metrics (`.text`, cycles, stack) ar
 The CI step that scored ViSQOL on single TCD-VoIP clips against `main` is retired: it was noisy (the same unchanged NS passed and failed rows in
 one run), and its "AEC" rows never called the AEC (`tests/process_wav.c` has no far-end input).
 
+## 3k. Requirement rows for the library's own settings (written 2026-12-09, before any scoring; report-only, no gate is changed)
+**Why.** The maintainer's goal is `product_requirements.md` inside the ABI of this phase (`design_and_interface.md` §2: NS policy 0-3, `WebRtcAgcConfig`, `hpf_process(state, data, n)`),
+not parity with the oracle. The rule of §3 judges a build by delay-compensated speech-quality metrics against a baseline; those metrics reward attenuation, and the branch was tuned
+on them before the requirements existed (`product_requirements.md` R1, status column; `field_observations.md` §18). Nothing in §3, §3d or §3j below is edited. This section adds
+rows that read the same builds against R1 (two modes), R3 (hum before the spectral estimate) and R6 (environment preserved, "no hum-removal quality row").
+**Scope and status.** Every row is **report-only** until promoted (conditions at the end). Data are the lossless take of `field_observations.md` §17 (Noorio T110, `../libaudioProcess-neo-corpus/manifest.json`,
+segment names below) and are **development data**: no sealed split exists yet (`field_corpus.md` §6 item 8), so nothing here may be scored for a release and no threshold below is a pass mark.
+Rows are computed per ABI setting (NS off, policy 0-3; HPF on/off; AGC on/off with the `rad` defaults of `field_observations.md` §18) by `scripts/field_replay_report.py`, against the **input** (the unprocessed stream, delay-compensated),
+with the baseline build and the oracle as report columns. A change is judged by the sign it must have, not against the oracle.
+
+| Row | Requirement | Segment(s) | Metric (change against the input unless stated) | Wanted direction | Status of the computation |
+|---|---|---|---|---|---|
+| E1 hum depth | R3, R1 Mode 1 and 2 | `silence_1/2/3` | **level** of the 60, 120, 180 Hz lines (`line()` level, dBFS) against the input, with the change of the flank level (4-14 Hz away) beside it; prominence is reported but not judged (a lower floor under an untouched line raises it, added noise lowers it) | line level falls while the flank level is near unchanged (Mode 1) | exists (`line()` returns both; the flank level is **new**) |
+| E2 comb depth | R3, R1 | same | mean level of the lines 7..17 x 29.85 Hz, flank level beside it (as E1) | falls | exists |
+| E3 floor | R1 Mode 2 | same | rms and frame p10/p50/p90 (pause depth) | Mode 2: falls; Mode 1: not required | exists |
+| E4 low-band loss | R1 Mode 1, R3 | `footsteps_then_quiet`, `silence_*` | bands 50-120, 120-250, 250-500 Hz, change in dB, **excluding the lines of E1/E2 (notch-width 3 Hz)** | Mode 1: small non-line loss | band powers exist; the line-excluded variant is **new** |
+| E5 weak-event retention | R1 Mode 1, S12 | `claps_12_onsets` (12 onsets), `sync_*_claps` | per-onset energy retention and peak (`clap_metrics`), clipping in/out | near 0 dB, no new clipping | exists |
+| E6 ambience recovery | R1 Mode 1, R6 | the stretch after the last `sync_start_claps` onset (7.0 s) into `silence_1` (10-33 s); `speech_near_1m` (ends 73 s) into `silence_2` (77-97 s); not the 12-clap run (claps 1.5-3.5 s apart) and not the end claps (about 2 s of recording left) | output level over input level in 1 s windows (the windows must fit inside the stated stretch); time until within 1 dB of the pre-event offset | returns to the pre-event offset | **new** (AGC and NS recovery are separate effects: report with AGC on and off) |
+| E7 speech retention | R1 Mode 2 | `speech_near_1m`, `speech_far_3m` | `active_retention` (300-3400 Hz, loudest quarter of frames) and speech-band change | near 0 dB while E3 falls | exists |
+| E8 isolation trade | R1 Mode 2 | `silence_*`, speech segments | pause depth (E3 p10) against E7, one point per policy (a curve, not a number) | deeper pause at equal retention | derived |
+
+**Limits written down in advance.**
+- The take's footsteps barely register (`field_observations.md` §17 item 4): 3-4 dB above the floor. E4 on `footsteps_then_quiet` is therefore not interpretable as a footstep result until a louder path is captured (R4 gap); it is still reported, labelled "weak stimulus".
+- One camera, one room, one speaker, a speech-to-floor ratio of 8-11 dB (`field_observations.md` §18.6 item 2). Wind (D10) has no clip yet, so there is no wind row.
+- The camera's `ns_level` does not equal the library policy (`field_observations.md` §18.6 item 1); rows are labelled by **policy**, never by "level".
+- Prominence grows with segment length (`line()`): compare conditions only within one segment.
+
+**What the rows mean for the gate (proposed; not in force).** The gate's quality rule (§3) stays as the quality-against-baseline criterion for CI (§3j). The requirements add clauses it cannot express, and
+these are written now so that a development round can be judged by them later, under a rule written first:
+- **Q-H. Hum clause (R3, R6):** E1 and E2 (line level) must fall by at least a margin to be chosen after a development round (margin to be fixed from the first development rows, before any sealed scoring).
+- **Q-E. Environment clause (R6, Mode 1 reading):** E4 and E5 must not lose more than a margin against the **input** at the settings that claim environment preservation; it is judged against the input so that attenuation cannot earn a pass.
+- **Q-I. Isolation clause (Mode 2):** E8 must not be dominated by the baseline (not less pause depth at equal speech retention).
+- A change that raises §3 quality while worsening Q-H, Q-E or Q-I is reported as a trade and needs a dated maintainer decision, as the double-talk deviation of §3j.
+**Promotion** of any row to a gate needs: (a) a sealed field split defined first (`field_corpus.md` §6 item 8); (b) margins written before the sealed data are scored; (c) the louder-footstep and wind captures for E4/E6, else those rows stay report-only; (d) the maintainer's dated decision, entered here (never by editing this paragraph).
+**Tests that must accompany a source change** (written with the change, as `test_ns_leading_silence` was for defect 27): synthetic hum + comb + speech through NS (E1/E2 depth and speech preserved); HPF -3 dB point at 8/16/32/48 kHz (`test_harness_impact.md` row 19); AGC `mode` honoured (item 24). The CI additions (a `field-replay` job once a sealed split exists) are for the promotion decision; none is added now.
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

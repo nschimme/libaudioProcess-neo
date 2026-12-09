@@ -18,6 +18,8 @@ states the branch was **fine-tuned on the old test harness, which predates the p
   - **AGC:** the branch is nearer transparent after events, both lower a full-scale clap; no gated row for either (R6 gap).
   - **Chain order:** the three orders (task, vendor, R3/D3) agree within 2.1 dB on this data, so R3's HPF-first premise is not tested by this camera's floor.
 
+**Done 2026-12-09, after this note:** step 1 is written as `quality_gate_proposal.md` §3k (rows E1-E8, proposed clauses P1-P3, all report-only), harness rows 21-22 in `test_harness_impact.md`, a sealed-split proposal under `field_corpus.md` §6 item 8, and the ABI-room analysis in `design_and_interface.md` §3a (step 2 within the ABI; `architecture_v2.md` untouched). Open: steps 3-6, and the maintainer's questions in §3a.
+
 **Suggested order of work (decide with the maintainer; nothing below is agreed).**
 1. **Write the rule before scoring.** A Mode 1 preservation row set (report-only first): low-band loss on footsteps/vehicle-type stimuli, weak-clap retention, recovery of ambience after loud events, hum/comb prominence change; and the Mode 2 rows (pause depth against speech retention, 3 m speech). Put it in `quality_gate_proposal.md` as a new dated section (never renumber; scripts cite sections) and in `test_harness_impact.md`.
 2. **Settle how the modes reach the library inside the ABI.** The ABI has the NS policy (0-3), the AGC config and an HPF with no parameters. Open: does Mode 1 map to a policy, to a different gain floor behind the same policies, or only to the streamer adapter choosing HPF/NS/AGC off or on (D6)? Read `architecture_v2.md` before proposing.

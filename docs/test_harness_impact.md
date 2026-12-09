@@ -33,6 +33,6 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 - **One-sided evidence.** The 2.1.0 `libimp` was read for T32Pro/T33 only; invariants for the `libimp` that Thingino ships are not re-checked (RE doc open items).
 
 ## 4. Suggested order
-1. Fix defect 22, settle the `profile_path` question (defect 23 candidate, architecture doc §4.6) and add the NULL-`far` guard (small, testable), then add rows 1-3 (they test the contract we already promise).
+1. Fix defect 22 (the `profile_path` question is settled, §4.6 item 23) and add the NULL-`far` guard (small, testable), then add rows 1-3 (they test the contract we already promise).
 2. Add report-only rows 4, 5, 7 to the gate summary without pass rules.
 3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it.

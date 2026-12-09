@@ -32,6 +32,6 @@ Added 2026-12-09 while writing the documents above.
 9. **raptor-hal #30 (NN API) and NPU sharing:** one accelerator serves audio and video; real-time audio frames (10-40 ms) cannot wait behind a 60-100 ms video run, the op set excludes GRU/LSTM, and `rad`'s ring carries audio after our effects (no raw tap). See `related_raptor_hal_nn_api.md` §4.
 10. **OGX (thingino-ai):** the NN runner serializes all models behind one mutex and is non-preemptible (video runs 37-400 ms), has no GRU/state tensors, and has no real-time audio lane; see `related_raptor_hal_nn_api.md` §4a.
 11. **NN daemon status:** `thingino-firmware#2367` settled on one runtime in Raptor (`libraptor_hal_nn` + daemon `rai`, raptor #128/#129, video only so far); audio is not scheduled yet. `related_raptor_hal_nn_api.md` §4b.
-12. **Open question (candidate defect 23):** what `libimp` passes as `profile_path` to `aec_create`: `config_load` `fopen`s it as given, the architecture doc says a directory.
+12. **`profile_path` resolved (§4.6 item 23, not a defect):** `libimp` passes the full `<dir>/webrtc_profile.ini` path; the architecture doc's "directory" wording was wrong and is corrected.
 13. **Audio classifiers (BirdNET-class)** read `rad`'s ring after post-processing; they want a raw native-rate tap. `related_raptor_hal_nn_api.md` §4c.
 14. **AGC `mode`** is stored but unused in `src/agc.c`; the vendor INI default (`kFixedDigital`) and `libimp`'s default (2 = AdaptiveDigital) do not obviously agree.

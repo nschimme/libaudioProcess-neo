@@ -101,7 +101,7 @@ only** and bundles its own AEC.
 4. NULL `far`: not seen in 2.1.0 (section 7); older builds not re-read for this. This library still dereferences it unguarded.
 5. Trace the AO-side AGC path and `libimp`'s internal HPF.
 6. Check the same invariants on the `libimp` Thingino ships (2.1.0 done for T32Pro/T33). Re-check the 9-vs-8-word `drc_eq_set_config` on 2.1.0.
-7. What `libimp` passes as the AEC `profile_path` (directory or file); `config_load` does `fopen` on it as given.
+7. ~~AEC `profile_path`~~ resolved: the full INI path (section 7, below).
 
 ## 7. Tassadar 2.1.0 `libimp` (T32Pro/T33, glibc + uclibc, read 2026-12-09)
 
@@ -112,4 +112,5 @@ Same caller-side method, slot-labelled (this build names its function-pointer va
 - NULL `far` pointer: not passed at the AI/DMIC sites read (guarded by `beqz` on the far/ref enable words; read from branch structure).
 - VOXA coupling: four weak hooks and an 80-byte ops table; see `vendor/tassadar_2.1.0_audio_analysis.md` §7. VOXA enable refuses (-1) when WebRTC enable words are set; the reverse was not found.
 - Build detail: `libimp` glibc sha256 `aa880b64…3496` (2,538,908 B), uclibc `35f8ec76…2030`.
+- **AEC profile path:** `IMP_AI_Set_WebrtcProfileIni_Path(dir)` (0x178c5c) checks `dir` with a libc call (`$5 = 0`, probably `access(dir, F_OK)`) then `snprintf(buf, 0x80, "%s/%s", dir, "webrtc_profile.ini")` into a global; `IMP_AI_EnableAec` (0x17a2c4) passes that global as the second `aec_create` argument. The default string `/etc/webrtc_profile.ini` is present. So `aec_create` gets the **file** path, not a directory. The NULL-argument branch was not decoded.
 - Not covered: `libimp.a`, the per-device words 0x1a8-0x1c0, `libaudio.so` internals.

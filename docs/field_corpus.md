@@ -72,3 +72,7 @@ The `ringdump audio2` tap was run on the Noorio T110 (44 s, quiet): it yields cl
 3. Fetch public-domain speech and CC0 noise for a publishable stimulus set.
 4. ~~Write the replay driver (host) and the report-only metrics~~ **Done 2026-12-09:** `scripts/field_replay_driver.c`, `field_replay_report.py`, `field_replay_xval.py`; results in `field_observations.md` §18.
 5. Record on a windy day and with a loud transient set to complete D10.
+
+## 9. AEC device-path set D1 (2026-12-09)
+`../libaudioProcess-neo-corpus/aec_d1/` (outside git): the Noorio T110's loudspeaker-to-microphone path with the effects off, 24 TCD-VoIP sentences (speakers FA and MK, development speakers) played at speaker volumes 1, 10 and 20 and captured from the lossless `audio2` ring, plus a 60 s idle floor. Protocol, deviations and levels: `quality_gate_proposal.md` §3r. Development data only; the sealed set S1 is captured on a later day with other far-end content.
+

@@ -771,6 +771,19 @@ Q6 reads against these figures (the rule's "245 760 B" is replaced by the measur
 **Near-end pool, reuse.** The `take1` speech segments total about 70 s, less than the 24 x (target + window) the set needs, so `build_aec_d1.py` takes stretches from a cursor that **wraps**: each near-end stretch is used several times, in different echo contexts. The near speech is the only reused element; no echo is. Sums above full scale are clipped and counted in `meta.json` (15 of 72 double-talk pairs, at most 49 samples).
 **Tools (not changed afterwards without a dated amendment).** `scripts/build_aec_d1.py` SHA-256 `456f95d5f342fc4c...`; `scripts/score_holdout_aec.py` SHA-256 `22de65fee979decf...` (was `1f232073...`): set `D1` registered (16 kHz, AECMOS 16 kHz model) and an optional `scored_from_s` column honoured; validated on four synthetic far-end pairs (candidate and oracle ERLE 36-41 dB, `start_s` read 6.0). The set is `~/.cache/libaudioprocess-holdout/D1/` (24 far-end, 72 double-talk at near/echo ratios 0, 6 and 12 dB, 24 near-end single-talk pairs; cold pairs: the first sentence of each take).
 
+### 3q row 0, part 4: the device-path set D1 (2026-12-09; `scripts/score_holdout_aec.py` SHA-256 `22de65fe...`, `scripts/d1_report.py`, oracle `475278e`, candidate `a2712ab`, 120 pairs, 0 failures; `round3/d1_row0.{csv,md}` outside git)
+| Reading (D1, 16 kHz) | oracle | `a2712ab` | candidate - oracle |
+|---|---|---|---|
+| Q1: capped M2 per-file delta, 21 non-cold far-end pairs pooled | | | mean -0.95 [-4.04, +1.24]: **lb < -3, FAIL** |
+| M2 uncapped, median (pairs at the 36 dB cap) | 40.2 (16 of 21) | **58.5** (18 of 21) | |
+| by volume (7 pairs each, report-only): capped delta mean / uncapped medians | | | v01 **-4.64** / 40.3 vs 47.2; v10 +1.80 / 39.8 vs 58.5; v20 +0.00 / 45.7 vs 64.4 |
+| Q2: st echo DMOS delta | | | +0.344 [+0.218, +0.489] PASS |
+| Q2: dt (+6 dB) combined / other / echo | | | +0.086 [-0.023, +0.203] PASS / **-0.143 [-0.321, +0.037] FAIL** / +0.315 PASS |
+| dt (0 dB, report-only) combined / other / echo | | | -0.051 [-0.149, +0.050] / **-0.354 [-0.515, -0.202]** / +0.253 |
+| dt (+12 dB, report-only) combined / other / echo | | | +0.218 / +0.123 [-0.054, +0.307] / +0.312 |
+| Q2: nst other DMOS delta | | | -0.005 [-0.009, -0.002] PASS |
+**What D1 says.** On the device path the candidate does **not** trail the oracle on echo removal: its uncapped M2 median is 18 dB higher and the echo DMOS is +0.34 better; the opposite of H3 (uncapped medians 35.4 against 46.8 dB, §3q part 1). The pooled Q1 interval fails only through volume 1, where the echo (-39 to -31 dBFS) is within 12 dB of the -43 dBFS floor and a few pairs miss the cap (the weak-echo case; H3's echo is also low, median -34 dBFS). The clear weakness is **near-end preservation during double talk**: the "other" DMOS is 0.14 below the oracle at +6 dB and 0.35 below at 0 dB (near speech as loud as the echo), with the same sign as the H4 guard failure of part 1 (-0.24). So the round's two targets, from the data and not from the first guess, are: (1) near-end speech under double talk (D1 dt other, H4 dt other), and (2) echo removal when the echo is close to the floor (D1 v01, H3). Neither is a gate change; Q1-Q6 stand as amended. Limits: D1 is one device and one room, the double talk is mixed (§3r), the near-end speech pool is reused (§3r amendment 2), and the loopback delay is imposed. Q5 (cold start) has no baseline yet: it needs the libraries' outputs on the three cold pairs (to be measured with variant 0 tooling before variant 1).
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

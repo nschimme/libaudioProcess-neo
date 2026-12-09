@@ -13,7 +13,7 @@ Inputs: `product_requirements.md` (requirements R1-R12 and decisions D1-D6), `de
 | N2 | Scale across T10, T20, T21, T23, T30, T31, T32, T33, T40, T41 (and A1/C100) without per-SoC forks | the 38-build sweep covers all but **T10**; T20 3.9.0 has no NS/AEC API |
 | N3 | Better quality: NS near its classical ceiling; AEC weak at 32/48 kHz; AGC `mode` ignored; HPF fixed at 300 Hz/16 kHz; vendor INI keys not parsed | design doc §3; §4.6 items 22, 24, 26; gate §6 |
 | N4 | Lower CPU and footprint; no module slower than the baseline | gate P1/F rules |
-| N5 | **Two operating profiles** (Mode 1 environment preservation, Mode 2 speech isolation) with a simple switch; hum removal ahead of spectral NS; self-noise and wind | R1-R4 |
+| N5 | **Two operating profiles** (Mode 1 environment preservation, Mode 2 speech isolation) with a simple switch; hum, thump and wind reduction ahead of or inside spectral NS (D10) | R1-R4 |
 | N6 | **Selectable algorithms (classical and NN), configurable priority, built-in default (D1, D3), protected stages (D4)** | R8-R10 |
 | N7 | **Optional models as add-ons** (SD card), absent from the base image (D2) | D2 |
 | N8 | Maintainable heuristics (the NS/AEC history is a series of guards added one at a time, §4.6 items 8-21) | defect list |
@@ -76,7 +76,7 @@ Capability **tiers**, chosen by a runtime probe with a safe default: **K0** port
                    kernel table (by caps)             fft, biquad, dot/mac, resample, exp/log approximations: K0 / K1 / K2
 ```
 
-1. **Profiles (N5).** A profile is a named parameter set for the rule tables and stages: `speech_isolation` (today's tuning, Mode 2) and `environment` (Mode 1: hum/self-noise high-pass with a profile-dependent low cutoff and, if needed, a mains-hum notch, preservation-oriented NS floors, no pumping AGC). Profiles are data, switchable at runtime without a click (crossfade, hysteresis). In **v1** a profile is only an application-side preset of the settings the ABI carries (NS level, AGC and HPF enables); the existing HPF is a fixed 300 Hz/16 kHz design that ignores the caller's cutoff (§4.6 item 26), so a v1 preset cannot claim hum removal for Mode 1. In **v2** the chain takes the profile and orders stages freely (HPF first).
+1. **Profiles (N5).** A profile is a named parameter set for the rule tables and stages: `speech_isolation` (today's tuning, Mode 2) and `environment` (Mode 1: hum/self-noise high-pass with a profile-dependent low cutoff and, if needed, a mains-hum notch; **wind and thump detectors** that gate low-frequency reduction so vehicles and footsteps survive; preservation-oriented NS floors; no pumping AGC). Profiles are data, switchable at runtime without a click (crossfade, hysteresis). In **v1** a profile is only an application-side preset of the settings the ABI carries (NS level, AGC and HPF enables); the existing HPF is a fixed 300 Hz/16 kHz design that ignores the caller's cutoff (§4.6 item 26), so a v1 preset cannot claim hum removal for Mode 1. In **v2** the chain takes the profile and orders stages freely (HPF first).
 2. **Stage interface.** HPF, AEC, NS, AGC, HS, DRC/EQ share `create / process / reset / state_bytes` plus a **declared added delay and cost**, so the governor, harness and footprint tools treat them alike.
 3. **Implementation registry (N6, N7).** Each stage has a **classical implementation that is always present** and may have alternatives (a CPU-ML estimator, add-ons). A missing, corrupt or too-slow add-on **falls back to the classical implementation** (never silence). Add-ons are discovered at runtime from a configured location (e.g. an SD mount), may appear or disappear, and carry a **manifest declaring RAM, flash, CPU/NPU need, licence, stage and version**; load is refused if it does not fit the budget.
 4. **Governor, with admission control (D4).** Holds the policy and applies it inside the thread. **Protected stages** (AEC and HS while the speaker plays, HPF, AGC) are never demoted at runtime: their budget is **reserved when an add-on is enabled or loaded**, and the add-on is refused or paused instead. NS is demotable by stepping its policy down with a ramp; add-ons always go first. Frame-synchronous audio is never delayed by a lower-priority model. The governor controls only what runs in the library's thread; cross-consumer NPU priority is layer B, routing and placement layer C. Under the **vendor `libimp` (v1) there is no priority input**: the streamer adapter, which can see both the classifier and the chain, translates the policy into the per-call settings and signals talkback with the IMP enable/disable calls.
@@ -134,7 +134,7 @@ Each guard in the defect list reacts to one failure (fall target by frame type, 
 | H5 | K2 SIMD kernels cut FFT and filter cycles on cameras | needs a SIMD-capable perf model | The gate cannot see it today |
 | H6 | K1 fixed-point loops pay off on a slow-FPU core | needs a model or camera measurement | Premise unproven |
 | H7 | A small learned speech-presence estimator beats the classical tracker on impulsive and babble noise | sealed H6/H7 sets once, D1, CPU budget row | The +0.27 D1 spike cost 11x cycles |
-| H8 | The `environment` profile removes hum/self-noise while preserving events and ambience | Mode 1 rows (`test_harness_impact.md` rows 10-11) on the R4 corpus | Needs the corpus |
+| H8 | The `environment` profile removes hum, thumps and wind while preserving events and ambience; single-channel wind/thump detectors are accurate enough to gate the reduction | Mode 1 rows (`test_harness_impact.md` rows 10-11) on the R4 corpus | Needs the corpus |
 | H9 | The governor degrades without audible glitches under a budget cut, and admission control protects the protected stages | `test_harness_impact.md` row 13 | New axis |
 | H10 | (Deferred, NVR out of scope) An NVR stream processor would give better recordings than edge-only at lower camera cost | NVR rows 15-17 if ever pursued | Limited by the RTSP codec; most users have no NVR step |
 | H11 | v2 `info` metrics find regressions earlier | harness stage reading `info` | Report-only |
@@ -158,7 +158,7 @@ Footprint baseline for all comparisons: gate §8b and the current CI baseline; t
 | P3 | Capability probe and kernel table, K0 only | bit-identical; P rows no worse |
 | P4 | v2 chain API (`apx_*`, `APX_1`): profiles, ordering, `info` (`ref` optional) | dlsym-surface test; v1 untouched |
 | P5 | Governor, admission control, implementation registry (fallback, add-on manifest, budget refusal) | budget-cut and add-on rows |
-| P6 | `environment` profile candidate | R4 corpus (dev and sealed), pre-registered Mode 1 rule |
+| P6 | `environment` profile candidate (hum, thump and wind detectors and reduction) | R4 corpus (dev and sealed), pre-registered Mode 1 rule |
 | P7 | (Reserved) | NVR packaging is out of scope (D7); phase number kept so references stay stable |
 | P8 | AEC 32/48 kHz candidate (H3) | fresh held-out sets, pre-registered rule |
 | P9 | K2 SIMD kernels | pre-registered perf rule, SIMD perf model |

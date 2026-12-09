@@ -15,7 +15,7 @@ consequences are in `test_harness_impact.md`, the design response in `architectu
 
 | Id | Source | Requirement | Status today |
 |---|---|---|---|
-| **R1** | U1 | **Two operating modes.** *Mode 1, passive surveillance/recording (environment preservation):* keep ambient and non-speech cues (vehicles, footsteps, alarms); strip hardware artefacts: self-noise (electrical/sensor buzz, Wi-Fi RF transients) and optionally wind. *Mode 2, two-way/intercom (speech isolation):* suppress all non-voice background for intelligibility. | **Not met.** NS policies 0-3 are attenuation levels aimed at speech isolation; evaluation rewards removing environmental sound. |
+| **R1** | U1 | **Two operating modes.** *Mode 1, passive surveillance/recording (environment preservation):* keep ambient and non-speech cues (vehicles, footsteps, alarms); strip hardware artefacts: self-noise (electrical/sensor buzz and hum, Wi-Fi RF transients, low-frequency thumps) and **wind** (in scope, D10). *Mode 2, two-way/intercom (speech isolation):* suppress all non-voice background for intelligibility. | **Not met.** NS policies 0-3 are attenuation levels aimed at speech isolation; evaluation rewards removing environmental sound. |
 | **R2** | U1 | A simple **user-facing switch** between the modes, not only default tuning; later, automatic switching by the streamer when a two-way session starts. | **Not met.** Only the application's per-call settings reach the library. |
 | **R3** | U1 | **HPF first:** camera hum can sit 30-50 dB above the wanted signal and overwhelm FFT-based NS; a clean, aggressive HPF must run before spectral estimation. | **Conflicts with v1** (`libimp` fixes the order AEC → NS → AGC → HPF), **and the existing HPF is a fixed 300 Hz design for 16 kHz that ignores the caller's cutoff** (§4.6 item 26): too high for Mode 1 (it strips vehicle and footstep energy), wrong at other rates. |
 | **R4** | U1 | **Evaluation data for surveillance:** clean speech and ambient sources overlaid with recorded camera self-noise and wind; later usable as ML training data. | **Not met.** No self-noise or wind material; H6 mixes ESC-50 events in as noise. Candidate sources: `resources.md`. |
@@ -42,6 +42,7 @@ Maintainer decisions are marked M; **delegated** decisions were handed to the do
 | **D7** (M) | **Edge first; the NVR option is out of scope** but is kept open in the architecture. Reasons: most users use **go2rtc and WebRTC** or proprietary ecosystems (**HomeKit, Matter**), where no NVR-side processing exists; an NVR integration would be a **secondary integration (LightNVR, Frigate)**, reasonable only if the software can be packaged for an NVR. The recommended split (edge: AEC, HS, HPF, talkback; NVR: heavy NS, classifiers, reprocessing) is therefore **not adopted** now. |
 | **D8** (M) | **Transport is standard RTSP with the codecs the cameras already offer (AAC, Opus, G.711 and others).** No special audio transport (for example raw L16) is added for any purpose. |
 | **D9** (M) | **The policy format is JSON.** |
+| **D10** (M) | **Wind noise is in scope for Mode 1, alongside electronic hum and thumping** (low-frequency thumps; the exact thump sources, for example camera mechanics or electronics, are to be defined from recordings). All three are **artefact classes** to reduce while preserving vehicles, footsteps, alarms and speech. |
 
 **Consequences of D2:** discovery at runtime by scanning a configured location (the card may be absent at boot, removed or inserted later; absence means the classical path); **RAM is the hard limit** (BirdNET V2.4 is about 36.4 MB as an FP32 TFLite file against 13.5-17.5 MB free on a T41 camera; `resources.md`), so the **add-on manifest declares RAM, flash, NPU/CPU need, licence and version, and install or load is refused if it does not fit**; SD cards are slow and wear out (load once, never page per inference; logs and PCM dumps do not default to the card); add-ons carry their licence (BirdNET models are CC BY-NC-SA per its listings, read the upstream file), are untrusted input (S11), and are gated by their own rows when they claim support (S9). Whether add-ons must be signed is open.
 
@@ -88,6 +89,7 @@ Processing runs on the camera. The NVR idea (cameras send unfiltered audio, the 
 - **R6 gates apply per algorithm and per supported combination** (S9), plus a budget-behaviour axis (S3); the three axes stay.
 - **R4 also serves classifier evaluation:** labelled event audio is needed.
 - **Harness rows** for all of this are in `test_harness_impact.md` (rows 9-19; 15-17 deferred with the NVR option); none is pre-registered.
+- **D10 consequences:** wind and low-frequency thumps overlap the band where vehicles and footsteps live, so they cannot be handled by a fixed high-pass (which is also wrong for Mode 1, §4.6 item 26): they need **detectors** (wind-like and thump-like statistics) that gate the reduction, with the preservation rows as the counterweight. With one microphone there is no inter-microphone coherence to use, so detection relies on single-channel statistics (low-frequency energy ratio and fluctuation, non-tonal character, short high-crest low-frequency bursts); this is a hypothesis to test on the R4 corpus.
 - **R3:** the HPF finding (§4.6 item 26) means the v1 preset table cannot claim a hum-removing HPF for Mode 1; Mode 1 needs a profile-dependent low cutoff plus a mains-hum notch (v2), or an NVR-side filter.
 - Raptor leaves HPF, NS and AGC off by default, so Mode 1 holds by omission on a default camera.
 
@@ -98,6 +100,6 @@ Processing runs on the camera. The NVR idea (cameras send unfiltered audio, the 
 3. Does the community accept D4/D5 (delegated decisions)?
 
 **For the user community**
-4. Which behaviours define Mode 1 as a measurable clause (hum/self-noise depth, event preservation, no speech loss, wind)? Thresholds? Is wind in scope for the first candidate?
-5. Who can record camera self-noise and wind (cameras, SoCs, conditions) under which licence?
+4. Which behaviours define Mode 1 as a measurable clause (hum, thump and wind reduction depth, event preservation, no speech loss)? Thresholds? What are the thump sources?
+5. Who can record camera self-noise, thumps and wind (cameras, SoCs, mounting, conditions) under which licence? Are the cameras single-microphone (assumed, unverified)?
 6. Should the first HPF/NS ordering change be an in-stage front-end filter (v1) or wait for the v2 chain?

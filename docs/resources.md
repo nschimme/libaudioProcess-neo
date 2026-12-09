@@ -32,7 +32,7 @@ current state before using. Nothing here has been downloaded or evaluated. Licen
 | BirdSet, Xeno-canto, BirdVox, BEANS | Labelled bird audio for classifier evaluation | Licences vary per recording; BirdSet card not retrieved | [memory] (BirdSet named by the Perch paper, [checked]) |
 | Room impulse responses (OpenSLR RIRS_NOISES, others) | Simulating echo paths and enclosures | [memory] | [memory] |
 
-**No dataset found with camera self-noise (Wi-Fi bursts, board hum).** That corpus (R4) has to be recorded; sources above can supply the wind and event parts.
+**No dataset found with camera self-noise (Wi-Fi bursts, board hum) or camera thumps.** That corpus (R4) has to be recorded (wind is in scope, D10, and has public sources above); sources above can supply the wind and event parts.
 
 ## 3. Tools for building and scoring corpora
 | Tool | Use | Evidence |

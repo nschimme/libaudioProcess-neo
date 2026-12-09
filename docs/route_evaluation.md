@@ -58,3 +58,5 @@ Built in: HPF, NS and AGC as `src/audio/openimp_fx.c` (copy of this repository's
 
 **Source of truth (proposed, for the maintainer to confirm):** new algorithm work lives in OpenIMP `src/audio/fx`; this repository's `src/` is frozen to defect fixes for callers of the vendor `libimp`; this repository keeps the harness (gate, field replay, §3k rows), pointed at the shim for OpenIMP-hosted code. Until confirmed, changes to the algorithms are made here and copied, never in both.
 
+**Decisions recorded 2026-12-09 (maintainer):** (1) the oracle is no longer needed for firmwares that use OpenIMP, so the branch's NS, AGC and HPF are OpenIMP's default and C7's change is accepted; (2) the echo canceller (this library's AEC or OpenIMP's AECM) is chosen by the metrics of `quality_gate_proposal.md` §3l, written before the AECM was run.
+

@@ -102,3 +102,25 @@ The 25 Hz and other 5 Hz-grid lines **rose** when the main stream changed; the 3
 - **Music test, incomplete:** the raw capture with music (30 s) has rms -44.0 dBFS and peak -28.6 dBFS against -46.8/-31.0 dBFS for the quiet baseline, so **the music was barely above the room floor at the microphone** (too quiet or too far). The effects-on captures with music were interrupted and are not usable. The preservation question (R1, S12) therefore remains unmeasured; it needs a louder, closer stimulus.
 - **Camera health check after the maintainer reported silence on the NVR:** all effects were set back off and verified (`rad status`: `aec`, `ns`, `hpf`, `agc` false); the sub stream delivers audio through go2rtc (mean -44.5 dB); the kernel log shows only one codec re-initialisation since 2026-12-09 about 09:00 (at the `rad` restart that followed the frame-rate change) and **none caused by the effect toggles** (`raptorctl rad set-hpf/set-ns/set-agc` did not reset the codec). A client that does not renegotiate after the `rad`/`rvd` restart (stream re-created at the frame-rate change) may stay silent until its stream is restarted; not verified for Apple.
 
+## 11. Re-measurement on 192.168.0.74 (Noorio T110, Frigate `upstairs`), quiet room (2026-12-09)
+This section is **valid new data**; sections 1-10 stay invalidated (banner at the top).
+
+**Camera (read-only SSH, nothing changed):** `ing-noorio-t110`, Thingino with Raptor, same upstream `libaudioProcess.so` file (75,056 bytes) not loaded into `rad`; `rad status`: `aec`, `ns`, `hpf`, `agc` all **false**; AAC 16 kHz mono, volume 80, gain 25; main stream 2560x1440 HEVC, GOP 30, sub stream 1280x720 at 5 fps. **The recording is raw** (ADC and driver, `libimp`, AAC). Audio pulled from go2rtc (`upstairs_sub`), **60 s, quiet room confirmed by the maintainer**.
+
+| Measurement | Result |
+|---|---|
+| Overall level | rms **-43.2 dBFS**; floor 2-8 kHz -58 dBFS (higher than the other unit's -63) |
+| Band power 0-50 / 50-120 / 120-250 / 250-500 / 0.5-2k / 2-8k Hz | -86 / -52 / -49 / -55 / -57 / -58 dBFS: again a hard cut below 50 Hz (hardware DC/high-pass) and the **low bands above the floor** (50-250 Hz about 8-10 dB over the speech bands) |
+| Mains lines (prominence over the local floor) | **120 Hz 36 dB**, 60 Hz 17 dB, 180 Hz 5 dB: the hum is almost entirely the **second harmonic**, typical of a rectifier/supply ripple |
+| **A comb with fundamental 29.85 Hz** | lines at 208.95, 238.80, 268.67, 298.52, 328.37, 358.22, 447.77, 477.62 Hz (= 7, 8, 9, 10, 11, 12, 15, 16 x 29.85 Hz), 13-19 dB over the floor |
+| Video frame rate measured from packet timestamps (15 s window) | main stream **29.92 fps**, sub stream 5.04 fps |
+| Isolated thumps | none: the 40-220 Hz energy peaks at most 7.4 dB over its median, no event above 3 sigma in 60 s; envelope modulation peak 0.6 Hz at only 3x the median (weak) |
+
+**Reading.**
+1. A comb near the video frame rate exists on a **second, different camera**, at a **different frequency** (29.85 Hz here, 30.02 Hz on the other unit): each unit's comb follows its own frame clock, which is what a **frame-synchronous noise source** predicts (the unit measured earlier had a faulty microphone, but this camera has a comparable comb, so the comb is not explained by that fault alone). The 29.85 Hz fundamental is within about 0.2 % of the measured packet rate (29.92 fps; the 15 s window cannot resolve better).
+2. The camera's **hum is dominated by the 120 Hz line** (mains second harmonic), not 60 Hz.
+3. **No thumping is visible** in the raw audio of a quiet room: the effect heard on the NVR may arise on the Apple path or from processing there, or in conditions not yet captured (this is consistent with the maintainer's report that Frigate no longer has it).
+4. A stationary comb plus a stationary 120 Hz line are what a **tracked notch/comb filter** would remove; they sit in 120-480 Hz, where speech has low energy but vehicles and footsteps do not, so the filter must be narrow and frequency-tracked, not a band cut (design implication unchanged: `architecture_v2.md` §4 item 1).
+
+**Next measurements on this camera:** music at a higher level (raw, HPF, NS, AGC) to test preservation; effects A/B on the quiet baseline; changing the sub-stream frame rate to separate its contribution; each run in a controlled, foreground sequence with the effects restored to off afterwards.
+

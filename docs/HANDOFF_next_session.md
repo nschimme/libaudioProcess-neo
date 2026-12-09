@@ -1,7 +1,27 @@
-# Handoff: AEC follow-up (working note for the next session, not a project reference; see README.md for the project docs)
+# Handoff (working note for the next session, not a project reference; see README.md for the project docs)
 
 Written 2026-12-03 at the end of the AEC development round. Branch `modernize-ns-remove-webrtc-4574710230108096695`,
 HEAD `226a70d`, **not pushed** (PR #3 on nschimme/libaudioProcess-neo is open; its description is stale).
+
+
+## Next session (written 2026-12-09): host replay driver on the field corpus
+**Goal.** Build the host driver that replays stored field recordings through the oracle (`475278e`, what Thingino ships) and this branch, with identical settings, and reports
+per-segment metrics. **Report-only; nothing is pre-registered; no gate changes.** Plan and rules: `docs/field_corpus.md` (§7 use, §8 next steps).
+
+**Inputs (local, outside git):** `../libaudioProcess-neo-corpus/manifest.json` and `flac/` (22 clips, about 17 MB). Most important:
+- `take1_lossless_talk_clap_steps.flac`: 250 s, **lossless** (pre-encoder PCM), segments in the manifest (silence 10-33, 77-97, 225-242 s; speech 1 m 36-73 s; claps 98-134 s; speech 3 m 178-221 s; start/end claps).
+- `lossless_quiet_a.flac` (44 s quiet) and `aac_quiet_a_same_time.flac` (same capture through the camera's AAC).
+- AAC-decoded clips of the quiet room, music, audiobook speech with the legacy HPF/NS/AGC on the camera (`q_*`, `mus_*`, `sp_*`): valid for relative band/line statistics (AAC SNR 21-54 dB per band, `field_observations.md` §16); **music and audiobook stimuli are copyrighted, not publishable**.
+
+**Build.** The gate already builds both libraries on the host (`tools/gate/run_gate.sh`, `scripts/ns_driver.c`, `tests/process_wav.c`); the oracle host build needs stubs for `WebRtc_GetCPUInfo`, `aec_rdft_init_sse2`, `WebRtcAec_InitAec_SSE2` (project memory). Use the NS call shape of the vendor `libimp`: 80/160-sample slices, `ns_process(ns, in, 1, out)`, then HPF/AGC per `design_and_interface.md` §2; compensate the NS delay (96 samples at 16 kHz) only when comparing against the input.
+
+**Metrics to report per segment (as in `field_observations.md` §12-§17):** band powers (0-50, 50-120, 120-250, 250-500, 0.5-2, 2-4, 4-8 kHz); stationary-line prominence (60/120 Hz mains, the sensor-rate comb: fundamental 29.85 Hz on the Noorio T110, lines at 7..17 x 29.85 Hz); frame-level p10/p50/p90 (pause depth, dynamic range); clap onset retention and clipping; speech-band retention. Compare **oracle vs this branch vs unprocessed input** at NS levels 0-3, HPF on/off, AGC on/off.
+
+**Rules to keep:** `docs/design_and_interface.md` §6 and `docs/product_requirements.md` D4/D5; do not put audio in git; spent splits stay spent (the field clips are development data until a sealed split is defined in `field_corpus.md` §6.8); never edit `docs/modern_replacement_architecture.md` §4.2-§4.4; commit trailers as in the repository history.
+
+**Open questions for the maintainer before or during that session:** storage beyond the local directory; whether a public tier of noise-only clips is wanted; permission to capture more (wind, a louder footstep path, far-end/speaker ring for AEC, other cameras such as the Wyze Cam v3). Camera access used so far: the Frigate API on `192.168.0.12:5000` (recordings, go2rtc), the cameras `192.168.0.74` (Noorio T110, the valid test unit) and `192.168.0.39` (Wyze Cam v3, **faulty microphone and speaker**, its measurements are invalidated). Always restore the camera's state (effects off, sensor 30 fps, original `raptor.conf`).
+
+## Older note: AEC follow-up (2026-12-03)
 
 ## Read first
 - `docs/quality_gate_proposal.md`

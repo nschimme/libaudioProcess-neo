@@ -15,12 +15,13 @@ in two places, fix the owner and cut the other to a link.
 | How `libimp` and OpenIMP call us: method, evidence, open questions | [caller_side_reverse_engineering.md](caller_side_reverse_engineering.md) |
 | Harness and metric consequences of new findings (proposals, nothing pre-registered) | [test_harness_impact.md](test_harness_impact.md) |
 | Shared NPU, NN runner, audio taps, classifiers | [related_raptor_hal_nn_api.md](related_raptor_hal_nn_api.md) |
+| Measurements on real cameras; the corpus of field recordings and how it is used | [field_observations.md](field_observations.md), [field_corpus.md](field_corpus.md) |
 | Vendor SDK material (Tassadar 2.1.0: VOXA, MERT, the INI guide) | [vendor/](vendor/) |
 | User and maintainer requirements and their status | [product_requirements.md](product_requirements.md) |
 | Plan for recording raw camera audio as FLAC to benchmark candidates against the oracle | [field_corpus.md](field_corpus.md) |
-| Measurements from real camera recordings (noise, hum, caveats) | [field_corpus.md](field_corpus.md) | Plan: capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay | plan |
+| Measurements from real camera recordings (noise, hum, caveats) | [field_corpus.md](field_corpus.md) | Capture, format, storage, privacy and use of raw camera audio (FLAC) for oracle-vs-candidate replay; the local corpus and the verified lossless tap | plan + status |
 | [field_observations.md](field_observations.md) |
-| External open-source projects and datasets (with evidence level and licences) | [field_observations.md](field_observations.md) | Method and first measurements from the maintainer's cameras; **results invalidated** (faulty microphone on the inspected unit), to be repeated on another camera | record of method |
+| External open-source projects and datasets (with evidence level and licences) | [field_observations.md](field_observations.md) | Measurements from the maintainer's cameras (sections 1-10 **invalidated**: faulty microphone on the first unit; sections 11-17 valid, Noorio T110): hum, sensor-rate comb, effects A/B, music/speech preservation, lossless tap, scripted take | measurements |
 | [resources.md](resources.md) |
 | Forward-looking architecture proposal | [architecture_v2.md](architecture_v2.md) |
 | Next-session working note (AEC follow-up) | [HANDOFF_next_session.md](HANDOFF_next_session.md) (working note, not reference) |

@@ -33,6 +33,7 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 | 17 | **(Deferred: NVR out of scope, D7)** **NVR cost per channel and edge saving** (R12, H10) | No NVR measurement | Host CPU and RAM per camera channel for the processor flavours; camera CPU/RAM with the raw feed enabled and effects off | report-only |
 | 18 | **Talkback auto-switch** (D5, S13): Natural → Voice at talkback start, back at the end | No test covers a settings round trip | Simulate talkback start/stop through the IMP enable/disable calls the adapters use; check the pre-talkback settings are restored exactly, including after an aborted session | proposed |
 | 19 | **HPF rate and cutoff** (§4.6 item 26): fixed 300 Hz design at an assumed 16 kHz | HPF is gated for speed, not for what it does at 8/32/48 kHz | Measure the -3 dB point at 8, 16, 32 and 48 kHz and whether a caller cutoff is honoured; a prerequisite for any Mode 1 hum claim | proposed |
+| 20 | **Offline replay on the field corpus** (`field_corpus.md`): oracle vs candidate on stored camera audio | No real camera audio in any gate set | Replay lossless clips (silences, speech at two distances, claps) at NS levels 0-3, HPF, AGC; per-segment band powers, stationary-line and sensor-rate-comb prominence, pause depth, clap retention and clipping, speech-band retention; unprocessed input as the reference. Report-only; the first input is the 250 s scripted take | proposed (next session) |
 
 ## 3. Risks and cautions
 - **Metric mixing.** Do not put vendor CPU/RAM or VOXA metrics into the same table as gate rows without a "context" label.
@@ -44,4 +45,4 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 ## 4. Suggested order
 1. Fix defect 22 (the `profile_path` question is settled, §4.6 item 23) and add the NULL-`far` guard (small, testable), then add rows 1-3 (they test the contract we already promise).
 2. Add report-only rows 4, 5, 7 to the gate summary without pass rules.
-3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it. Rows 10-14 need the R4 corpus, the v2 chain or the governor first (`architecture_v2.md` phases P4-P6); rows 15-17 are deferred with the NVR option (D7); rows 18-19 can start with P0.
+3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it. Rows 10-14 need the R4 corpus, the v2 chain or the governor first (`architecture_v2.md` phases P4-P6); rows 15-17 are deferred with the NVR option (D7); rows 18-20 can start with P0 (row 20 needs only the stored corpus).

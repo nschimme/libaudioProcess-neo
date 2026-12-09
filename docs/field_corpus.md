@@ -55,6 +55,10 @@ Per camera and per scenario: 60 s minimum, effects off first, then optional effe
 3. **Do-no-harm check:** a candidate must not reduce the preservation measures of the unprocessed input beyond a stated margin in Mode 1; Mode 2 rows reward speech-to-noise improvement. Both report-only until pre-registered.
 4. **Regression:** the same clips and manifest are re-run for every candidate; results go next to the gate summary, not into it.
 
+## 7a. Decisions and findings since the first version (2026-12-09)
+- **Storage (maintainer: "here is fine"):** the corpus lives **locally**, in `../libaudioProcess-neo-corpus/` (next to the repository, **outside git**), with `manifest.json` and a `flac/` directory; the 19 AAC-decoded clips from the Noorio T110 are there (about 13 MB). **No public tier for now.**
+- **The lossless tap exists on the camera:** `ringdump` (installed with Raptor) dumps ring payloads: `ringdump <ring> -d -s -n <frames>` writes raw frame data to stdout. With `[audio2] codec = l16` (default `none`; `on_demand = true` means it encodes only while a reader holds the ring) `rad` publishes **raw 16-bit PCM in network byte order (big-endian, `rad_codec_l16.c`)** at the capture rate, so `ssh camera 'ringdump audio2 -d -s -n N' > clip.raw` followed by `ffmpeg -f s16be -ar 16000 -ac 1 -i clip.raw clip.flac` gives a **lossless pre-encoder capture** without any RTSP credentials. Enabling it means changing the camera's `raptor.conf` (back it up first and restore afterwards) and restarting `rad`.
+
 ## 8. Next steps
 1. Maintainer: choose the storage location and whether a public tier is wanted.
 2. Settle the lossless tap: read the `audio2` `l16` ring (or equivalent) from a camera; capture 60 s quiet and speech with effects off, both pre-encoder and via the AAC path, to **quantify what AAC adds** on this noise (a direct test of how far the AAC-decoded clips can be trusted).

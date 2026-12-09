@@ -215,3 +215,27 @@ Broadband SNR of the AAC path against the lossless one: **30.2 dB**. Line promin
 
 **Reading.** At the camera's AAC settings (128 kbit/s configured, 16 kHz mono) the AAC path **reproduces this noise faithfully**: band levels agree within 0.2 dB, the hum and comb lines are unchanged, and the coding error is 21-54 dB below the signal, worst above 6 kHz. So **the AAC-decoded clips of sections 11-15 are valid for the hum/comb/band-level conclusions drawn from them** (this removes the main doubt about them). For **DSP benchmarking** (the replay of `field_corpus.md`) the lossless clip is still preferable: at 21-30 dB SNR the coding error is comparable to what a noise suppressor changes in the 2-8 kHz floor. The lossless clip and the same-time AAC clip are stored in the corpus (`../libaudioProcess-neo-corpus/`, manifest updated, 21 clips); the tap procedure is in `field_corpus.md` §7a. **Side effect:** two `rad` restarts interrupted the audio stream for a few seconds each (clients may need to reconnect).
 
+## 17. Scripted lossless take: speech, claps, footsteps (Noorio T110, 2026-12-09)
+**Capture.** One continuous **250 s lossless take** (pre-encoder PCM from the `audio2` `l16` ring via `ringdump`, 16 kHz mono; camera effects off; the maintainer in the room following a script). The camera's `raptor.conf` was restored afterwards (md5 identical to the backup `23d422fb43110fb14bfca58428989e3a`, `rad` restarted, no `audio2` output). Stored in the local corpus as `take1_lossless_talk_clap_steps.flac` with the segment table in `manifest.json`; **not publishable** (the maintainer's speech in a home).
+
+| Segment | Time (s) | rms (dBFS) |
+|---|---|---|
+| start claps | 3.5-8 (onsets 4.3, 4.7, 5.7, 7.0) | -17.1 |
+| silence 1 (person present, still) | 10-33 | **-42.8** |
+| speech at about 1 m | 36-73 | **-32.6** |
+| silence 2 | 77-97 | -43.2 |
+| claps | 98-134 (12 onsets at 99.1, 101.3, 104.2, 107.6, 110.9, 114.3, 117.8, 120.8, 123.9, 127.2, 129.8, 132.2) | -19.8 |
+| footsteps, then quiet | 135-174 | -42.3 |
+| speech at about 3 m | 178-221 | **-35.3** |
+| silence 3 | 225-242 | -43.6 |
+| end claps | 244-249 (onsets 244.8, 246.2, 247.8) | -13.5 |
+
+**Findings.**
+1. **The noise floor is the same with a person present:** -42.8 to -43.6 dBFS in every silent segment, equal to the empty-room baseline (-43.2). The hum/comb floor is therefore the stable background any processing has to be judged against.
+2. **Speech sits 10-11 dB above the floor at 1 m (-32.6 dBFS) and 7.6 dB at 3 m (-35.3 dBFS):** a modest speech-to-floor ratio, so noise-suppressor behaviour on this camera has little margin; the distant speech is only about 8 dB over the 120 Hz-dominated floor.
+3. **Claps saturate the front end:** every clap reaches full scale (peak 0.0 dBFS) with 42-686 clipped samples in the 100 ms after the onset (the end claps up to 686). Transients from a person at 1 m are **clipped before any DSP**, which limits what "transient preservation" can measure for strong events; weaker transients are needed (the first start clap at 4.3 s, peak -16.2 dBFS, did not clip).
+4. **Footsteps barely register:** in 133-155 s the frame-level p99 is -34.8 dBFS against -38.6 dBFS in silence 1 (max -27.1 against -31.2 dBFS), only 3-4 dB above the silent tail; the low-band (30-300 Hz) p99 is -38.4 against -41.8 dBFS. The walking was too soft or too far to serve as a footstep test; a harder surface or closer path is needed.
+5. **The script was followed:** the structure is unambiguous in the per-second levels (quiet at -43, speech at -31 to -38, claps as isolated bursts), so the segment table can drive per-segment replay metrics (`field_corpus.md` §7).
+
+**Use.** This take is the first stimulus set for the **offline replay** of the oracle (`475278e`) and this branch: speech preservation and pause depth (segments speech near/far against silences), transient retention (claps; the clipped ones as a stress case), and the hum/comb floor (silences). **Not yet done** (needs the replay driver): the comparison itself.
+

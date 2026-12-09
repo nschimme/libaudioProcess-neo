@@ -62,6 +62,9 @@ Per camera and per scenario: 60 s minimum, effects off first, then optional effe
 ## 7b. Tap verified (2026-12-09)
 The `ringdump audio2` tap was run on the Noorio T110 (44 s, quiet): it yields clean pre-encoder PCM, and **the camera's AAC path matches it within 0.2 dB per band (SNR 21-54 dB per band, 30 dB broadband)**, so AAC-decoded clips are trustworthy for line and band-level analysis; see `field_observations.md` §16. Remaining for the lossless tap: speech, transients, music and far-end (`speaker` ring) captures.
 
+## 7c. First scripted lossless take (2026-12-09)
+`take1_lossless_talk_clap_steps.flac` (250 s) was recorded from the `l16` tap with the maintainer talking at 1 m and 3 m, clapping and walking, with a per-segment table in the manifest; findings and caveats (claps clip the front end, footsteps too weak) are in `field_observations.md` §17. It is the first input for the offline replay.
+
 ## 8. Next steps
 1. Maintainer: choose the storage location and whether a public tier is wanted.
 2. Settle the lossless tap: read the `audio2` `l16` ring (or equivalent) from a camera; capture 60 s quiet and speech with effects off, both pre-encoder and via the AAC path, to **quantify what AAC adds** on this noise (a direct test of how far the AAC-decoded clips can be trusted).

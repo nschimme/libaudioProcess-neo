@@ -1,8 +1,7 @@
 # Caller-side reverse engineering: how `libimp` and OpenIMP use libaudioProcess
 
 Consolidates work from earlier sessions (2026-11-09 to 2026-12-03) that is otherwise scattered across the architecture doc and the
-ground-truth brief. **This page adds method and detail; the settled contract stays in `modern_replacement_architecture.md` §2.1 and
-§4.7**, which win in case of doubt. Provenance tags: **[vendor binary]** read from disassembly of a vendor `libimp.so`;
+ground-truth brief. **This page adds method and detail.** The contract summary is `modern_replacement_architecture.md` §2.1 and §4.7; where this page is newer (section 7, the 2.1.0 `libimp`, derived `agc_process` registers, the `EnableHpf` table, no NULL `far`), this page wins and §4.7 should be updated. Provenance tags: **[vendor binary]** read from disassembly of a vendor `libimp.so`;
 **[source]** read from OpenIMP source; **[unverified]** second-hand or not re-derived.
 
 ## 0. Scope and rules
@@ -61,7 +60,7 @@ The full table is `modern_replacement_architecture.md` §4.7. Additions and corr
 | `ns_process` | `(ns, in, 1, out)`, four args; `ns_set_config(ns, rate, mode)`; `EnableNs` stores 160 samples per call (80 at 8 kHz), two float buffers. |
 | `agc_set_config` | T31 1.1.6 at 0xa8d60: `$4` handle, `$5` = 0 (min), `$6` = 0xff (max), `$7` = `*agcMode` (loaded through `$gp`), then on the stack the sample rate at 0x10($sp) and the 8-byte config struct (`sh` target at 0x60, `sh` gain at 0x62, `sb` limiter at 0x64, passed by value as two words). Matches OpenIMP's argument order `(agc, 0, 255, mode, rate, config)`. |
 | `agc_process` | `num_bands` is literal 1 at all 19 located sites (T31 8, T23 3, T32 2, one each C100, T20, T21, T30, T33, T40; A1 and T41 none located). **Argument registers not re-derived.** |
-| `hs_process` | `(handle, buf, buf, n)`; `$7 = lw 0x10(reg)` identically in every build. Wired T23, T32, T33, T40, T41; **T31 has no `audio_process_hs` strings at all**. Build count is **17 in the sweep log, 19 in §4.6/§4.7: unreconciled**. |
+| `hs_process` | `(handle, buf, buf, n)`; `$7 = lw 0x10(reg)` identically in every build. Wired T23, T32, T33, T40, T41; **T31 has no `audio_process_hs` strings at all**. **Build count unreconciled:** the sweep log's per-build list (T23 x4, T32 x4, T33 x1, T40 x2, T41 x7) sums to 18, the architecture doc says 19, an earlier note said 17. Quote the list, not a number. |
 | `hs_create` | Located only on T40/T41 (T41 1.2.6: stack args at 0x18-0x20($sp), **not decoded**); not located on T23/T32/T33. |
 | `drc_eq_*` | `create`, `enable`, `free` wired on T32/T33 with call sites; `drc_eq_create` has `addiu $6, $zero, 5` in its window (**not decoded**); `set_config` has nine words (§4.6). |
 | `drc_*` | T31 and T41; `drc_free` located on both. T31 `drc_create`/`drc_set_config` not located. Contract not read. |
@@ -92,24 +91,25 @@ only** and bundles its own AEC.
   compatibility surface of its own: keep it working, but derive contracts from the vendor binary.
 - A v2 interface can live beside v1 under new names; OpenIMP can probe with `dlsym`, vendor `libimp` never calls them.
 - The 2.1.0 vendor SDK adds a second audio stack (VOXA) beside this path; see `vendor/tassadar_2.1.0_audio_analysis.md`, including the
-  fallback to `libaudioProcess` (verified, section 6a).
+  fallback to `libaudioProcess` (verified, section 7).
 
-## 6a. Tassadar 2.1.0 `libimp` (T32Pro/T33, glibc + uclibc, read 2026-12-09)
+## 6. Open items
+
+1. Reconcile the `hs_process` build list (it sums to 18; the docs say 19): re-read the HS call sites.
+2. (`agc_process` registers: derived on 2.1.0 only.) Read the HS/DRC/LPF contracts; decode `drc_eq_create` arg 3 and `hs_create` args.
+3. What `frame[3]` of the AEC frame counts exactly (bytes per channel?) and whether stereo changes the call; AEC never run on a camera.
+4. NULL `far`: not seen in 2.1.0 (section 7); older builds not re-read for this. This library still dereferences it unguarded.
+5. Trace the AO-side AGC path and `libimp`'s internal HPF.
+6. Check the same invariants on the `libimp` Thingino ships (2.1.0 done for T32Pro/T33). Re-check the 9-vs-8-word `drc_eq_set_config` on 2.1.0.
+7. What `libimp` passes as the AEC `profile_path` (directory or file); `config_load` does `fopen` on it as given.
+
+## 7. Tassadar 2.1.0 `libimp` (T32Pro/T33, glibc + uclibc, read 2026-12-09)
 
 Same caller-side method, slot-labelled (this build names its function-pointer variables `fun_ai_*`, `fun_ao_*`, `fun_dmic_*`).
 - 27 `audio_process_*` names, identical in both builds, **no new names**: aec 3, agc 5, ns 5, hpf 3, hs 3, lpf 3, drc_eq 5.
 - Invariants re-confirmed: `ns_process(ns,in,1,out)` (AI 0x170a9c, AO 0x1825d8, DMIC 0x18af90); `EnableNs` `sltiu 4` + rates; 80/160 samples; `aec_process(h,&frame)` frame at `$sp+0x70` (AI 0x1706f4, DMIC 0x18b060); `hs_process(h,buf,buf,lw 0x10($fp))` (AI 0x170634); `agc_process(h,in,1,n,out,127,&x,0,&y)` (AI 0x170904, **argument registers now derived**, matches OpenIMP); `agc_set_config` (AI 0x1714b0) `(h,0,0xff,*agcMode,rate,cfg)`.
 - **`IMP_AI_EnableHpf` (0x17224c) and `IMP_AO_EnableHpf` resolve their own `hpf_create/process/free`**: corrects the T23 1.3.0 note above.
 - NULL `far` pointer: not passed at the AI/DMIC sites read (guarded by `beqz` on the far/ref enable words; read from branch structure).
-- VOXA coupling: four weak hooks and an 80-byte ops table; see `vendor/tassadar_2.1.0_audio_analysis.md` §6a. VOXA enable refuses (-1) when WebRTC enable words are set; the reverse was not found.
+- VOXA coupling: four weak hooks and an 80-byte ops table; see `vendor/tassadar_2.1.0_audio_analysis.md` §7. VOXA enable refuses (-1) when WebRTC enable words are set; the reverse was not found.
 - Build detail: `libimp` glibc sha256 `aa880b64…3496` (2,538,908 B), uclibc `35f8ec76…2030`.
 - Not covered: `libimp.a`, the per-device words 0x1a8-0x1c0, `libaudio.so` internals.
-
-## 6. Open items
-
-1. Reconcile the `hs_process` build count (17 vs 19) by re-reading the HS call sites.
-2. (`agc_process` registers: derived on 2.1.0 only.) Read the HS/DRC/LPF contracts; decode `drc_eq_create` arg 3 and `hs_create` args.
-3. What `frame[3]` of the AEC frame counts exactly (bytes per channel?) and whether stereo changes the call; AEC never run on a camera.
-4. NULL `far`: not seen in 2.1.0 (section 6a); older builds not re-read for this. This library still dereferences it unguarded.
-5. Trace the AO-side AGC path and `libimp`'s internal HPF.
-6. Check the same invariants on the `libimp` Thingino ships (2.1.0 done for T32Pro/T33).

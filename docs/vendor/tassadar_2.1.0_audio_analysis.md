@@ -113,16 +113,14 @@ default; kLow…kVeryHigh), `[VAD]`, the listening-mode `[NS_AI]`/`[AGC_AI]`/`[H
 Consequences found while reading it:
 - **Defect 22 (logged in the architecture doc §4.6, open):** `src/config.c` does not recognise the five `set_suppression_level` names.
 - The AGC/NS/HP/VAD and the `_AI`/`_AO` sections are not parsed by this library; they are read elsewhere (`libimp`/the application
-  decides how they map to `agc_set_config` / `ns_set_config`). Default AGC target here (4 dBFS, gain 15) differs from the camera
-  default recorded in memory (10 dBFS, gain 0), which is the application's choice. [unverified which component consumes them]
-- The guide's `set_mode` names (kAdaptiveAnalog is "not currently supported") match the `mode` argument of `agc_set_config`
-  (`libimp` default 2).
+  decides how they map to `agc_set_config` / `ns_set_config`). Default AGC target here (4 dBFS, gain 15) differs from the Raptor `rad` defaults (target 10 dBFS, gain 0), which are the application's choice. [unverified which component consumes them]
+- The guide's `set_mode` default is `kFixedDigital`, but `libimp`'s `agcMode` global starts at 2, which `src/agc.c` names AdaptiveDigital. The INI default and the `libimp` default therefore do not obviously agree; which one the INI value maps to is [unverified]. `src/agc.c` stores `mode` and does not use it.
 
 ## 6. Implications for libaudioProcess-neo
 
 | Question | Answer from this drop |
 |---|---|
-| Does the v1 ABI change in 2.1.0? | Not visible in the docs: Audio1.0 "retains its original audio interfaces", and the legacy library is reported byte-identical to 2.0.0 **[unverified here]**. |
+| Does the v1 ABI change in 2.1.0? | **No** in the 2.1.0 `libimp` (section 6a): 27 `audio_process_*` names, none new, call shapes unchanged. Whether `libaudioProcess.so` is byte-identical to 2.0.0 is not determinable (no 2.0.0 copy; 2.1.0 hashes recorded). |
 | Does VOXA reach us? | No. It bypasses `audio_process_*` entirely. Co-existence is a `libimp`/application question: weak-link hook and `dlopen` fallback **verified in the 2.1.0 `libimp`** (section 6a). |
 | Which cameras are affected? | VOXA needs the T32Pro/T33 SDK; the older SoCs (T20-T31 and so on) keep the WebRTC path, so this library's audience stays. |
 | Do we need to match VOXA? | Only through a v2 interface. VOXA and MERT show the shape the vendor is converging on: **mono 8/16 kHz, 10 ms, pipelines with named modules, runtime metrics (ERL/ERLE/delay), external delay input, double-talk/near-end protection knobs, profile-driven**. A v2 export set for OpenIMP could mirror this (metrics and delay controls in particular), without being tied to `imp_voxa.h`. |

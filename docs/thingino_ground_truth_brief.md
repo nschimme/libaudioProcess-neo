@@ -1,5 +1,7 @@
 # Brief: ground truth for how Thingino calls libaudioProcess
 
+> **Status (2026-12-09):** historical first brief. "Still open" items 1 and 3 are resolved (38-build sweep, no multi-band caller; see `caller_side_reverse_engineering.md`); item 2 and 4 remain open. The 2.1.0 `libimp` was also read (that document, section 7).
+
 Purpose: settle ABI questions from primary sources instead of second-hand reports. This records what has been settled and what
 is left, so the work can continue in a fresh session without the history of the noise-suppression work.
 

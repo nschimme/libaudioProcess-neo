@@ -83,5 +83,5 @@ effect is off by default.
 - Every defect found goes into arch doc §4.6 (never renumber its items). Footprint and performance are gated against the baseline (MIPS/QEMU XBurstR2, howvec weights).
 
 ## 7. Where to go next
-`architecture_v2.md` (forward proposal), `test_harness_impact.md` (harness and metric consequences), `related_raptor_hal_nn_api.md` (shared NPU,
+`product_requirements.md` (what users and the maintainer asked for, decisions D1/D2), `architecture_v2.md` (forward proposal), `resources.md` (external projects and datasets), `test_harness_impact.md` (harness and metric consequences), `related_raptor_hal_nn_api.md` (shared NPU,
 classifier taps), `vendor/` (Tassadar 2.1.0: VOXA, MERT).

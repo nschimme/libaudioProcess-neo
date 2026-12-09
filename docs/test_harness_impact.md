@@ -1,6 +1,6 @@
 # Impact of the design findings on the test harness and metrics
 
-Written 2026-12-09 from `design_and_interface.md`, `caller_side_reverse_engineering.md`, `vendor/tassadar_2.1.0_audio_analysis.md` and
+Updated 2026-12-09 with the requirements in `product_requirements.md`. Written from `design_and_interface.md`, `caller_side_reverse_engineering.md`, `vendor/tassadar_2.1.0_audio_analysis.md` and
 `related_raptor_hal_nn_api.md`. **Nothing here is pre-registered.** Per the project rule, only the metrics named in
 `quality_gate_proposal.md` gate a release; every item below is either *proposed* (a harness stage to add, needs your decision and a
 written pass rule before it is scored) or *report-only* (printed beside the gate, never a pass/fail input).
@@ -22,8 +22,12 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 | 6 | Learned NS / audio model would run in the OGX form (uint8 activations, Conv-style ops, no GRU/state) (`related_raptor_hal_nn_api.md` §2) | A float-gated model is not the shipped algorithm | If a learned candidate appears: a **quantised-path equivalence gate** (the shipped 8-bit engine output vs the float reference on the same clips), the existing quality rules unchanged, fresh held-out data | proposed (v2 only) |
 | 7 | VOXA reports ERL, ERLE, delay, delay stability (vendor guide) | Harness reports ERLE (M2, capped 36 dB), not delay-estimate error | Report **delay-estimate error and stability** from the AEC's own estimator on the synthetic harness (known injected delay) | report-only |
 | 8 | Far-end can come from a `speaker` ring with idle/low-level periods (`rad_main.c`) | Defect 16 showed the harness's digitally silent far end hid a real failure | Keep the round-2 rule (-55 dBFS loopback floor, real-level noise) as the default for every new AEC stream; add start/stop gaps typical of a ring that closes when idle | proposed |
-
 | 9 | Audio classifiers on the processed stream (BirdNET-class, glass break, cry): they hear the output of our chain (`related_raptor_hal_nn_api.md` §4) | Quality metrics are speech-centred; band-limited, tonal, low-level, high-rate content is unscored | **Classifier-preservation row**: tonal/transient clips at 16, 32 and 48 kHz through NS/AGC/HPF, report band-wise energy retention and onset timing vs oracle; include the 32/48 kHz single-band 160-sample slicing the vendor `libimp` uses, and the OpenIMP "NS/AGC bypassed above 16 kHz" behaviour | report-only |
+| 10 | **Mode 1 hum/self-noise depth** (R1, R3): low-frequency camera hum can sit 30-50 dB above speech | No hum or self-noise material exists (R4); NS and HPF are scored on speech plus telephony noise | Synthetic hum/buzz/Wi-Fi-burst mixes first (recorded material when available, `resources.md`); report removal depth in dB per band and speech preservation (Zimtohrli on the speech component); **HPF-before-NS ordering** compared on the same mixes (in-stage front-end filter vs the caller's order) | proposed, needs the corpus |
+| 11 | **Environment and do-not-suppress classes** (R1, S12): ambience, footsteps, vehicles, alarms, glass break | The quality rule rewards attenuation; H6 uses ESC-50 as noise | Labelled event mixes (Scaper-style) not used for tuning; report event energy and onset retention per class per profile; **alarm classes must survive in every profile** (a pre-registration candidate, not yet a gate) | proposed |
+| 12 | **Profile switching** (R2): Mode 1 <-> Mode 2 at runtime | No test switches parameters mid-stream | Switch during speech, silence and events; check no click or discontinuity, hysteresis, and bounded re-convergence | proposed |
+| 13 | **Budget-cut axis** (S3, R9): the governor degrades under a simulated CPU/NPU shortage | No budget concept exists | Inject a budget cut on a chain with a low-priority add-on and a stage; check order of degradation, **no audio glitch or delayed frame** for frame-synchronous stages, recovery | proposed (v2 chain) |
+| 14 | **Add-on absent, removed, corrupt or oversized** (D2, S6): model on an SD card | No add-on exists | Remove the location at boot and mid-stream, corrupt the file, declare RAM above the budget: expect classical fallback, no crash, no silence, a logged reason; fuzz the manifest and model parser under ASan/UBSan | proposed |
 
 ## 3. Risks and cautions
 - **Metric mixing.** Do not put vendor CPU/RAM or VOXA metrics into the same table as gate rows without a "context" label.
@@ -35,4 +39,4 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 ## 4. Suggested order
 1. Fix defect 22 (the `profile_path` question is settled, §4.6 item 23) and add the NULL-`far` guard (small, testable), then add rows 1-3 (they test the contract we already promise).
 2. Add report-only rows 4, 5, 7 to the gate summary without pass rules.
-3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it.
+3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it. Rows 10-14 need the R4 corpus, the v2 chain or the governor first (`architecture_v2.md` phases P4-P6).

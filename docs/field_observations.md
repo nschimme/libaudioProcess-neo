@@ -349,3 +349,32 @@ retention; the others measure that nothing makes it worse. Retention is the ener
 3. **Environment preservation has no gated row** (R6 gap, `product_requirements.md`). These tables are the first measurements that show what such a row would see (low-band loss, the weak clap, the 3 m median); no threshold is proposed here.
 4. **Defects found by the replay: (a) the branch NS never suppresses after a stream that starts with digital silence** (§4.6 item 27; the same test on the AGC shows no effect in either library), **(b) the branch AGC differs from the oracle on transients and afterwards** (§4.6 item 28; a difference judged against the requirements, not a defect to align). `sp_raw2.flac` starts with 448 zero samples; the AAC-decoded clips have such a lead-in from the decoder, the lossless take does not. The cross-check strips it; the untrimmed row is in `xval.json`.
 
+
+## 19. Row 0 of the requirement rows E1-E7 (2026-12-09; report-only, development data, rule: `quality_gate_proposal.md` §3k)
+**What this is.** The first run of the §3k rows on the lossless take (Noorio T110, §17), by `scripts/field_replay_report.py` (new in this run: flank level in `line()`, the line-excluded band powers `bands_noline`, `recovery_metrics()`). Builds: this repository at `a2712ab` (the baseline of this phase) and the same code built as OpenIMP builds it (`../openimp/tests/audio/fx_shim.c`): **all cells are identical (0 differing)**, so the OpenIMP-hosted code scores as this library. The previous results (§18) are kept as `results_section18.json` next to `results.json` (outside git). All values are changes against the unprocessed input in dB, mean over the three silences unless noted; HPF and AGC off unless named; policies, not "levels" (§18.6 item 1). One camera, one room, weak footsteps (§17 item 4): E4 on footsteps is labelled weak stimulus.
+
+| Setting | E1 line level / flank (60 Hz) | (120 Hz) | (180 Hz) | E2 comb level / flank | E3 floor rms / p10 | E7 speech 1 m / 3 m (active retention) |
+|---|---|---|---|---|---|---|
+| NS policy 0 | -6.8 / -6.8 | -6.8 / -6.8 | -6.8 / -6.8 | -6.8 / -6.8 | -6.8 / -6.8 | -0.4 / -0.6 |
+| NS policy 1 | -12.8 / -12.4 | -12.9 / -12.8 | -12.8 / -12.8 | -12.8 / -12.9 | -12.7 / -12.9 | -0.5 / -0.7 |
+| NS policy 2 | -18.5 / -17.0 | -18.9 / -18.7 | -18.7 / -18.5 | -18.8 / -18.8 | -18.2 / -18.9 | -0.6 / -0.7 |
+| NS policy 3 | -23.0 / -21.5 | -23.3 / -23.1 | -23.1 / -23.0 | -23.2 / -23.2 | -22.0 / -23.3 | -0.6 / -0.7 |
+| HPF only | -27.9 / -26.9 | -16.1 / -16.0 | -9.4 / -9.4 | -2.6 / -2.6 | -5.6 / -4.4 | -0.4 / -0.5 |
+| AGC only | -2.0 / -1.8 | -2.0 / -1.9 | -2.1 / -2.0 | -2.0 / -1.9 | -2.0 / -2.2 | -0.0 / -0.1 |
+| NS 1 + HPF + AGC | -36.2 / -29.4 | -31.4 / -31.2 | -24.7 / -24.6 | -17.8 / -17.8 | -20.2 / -19.8 | -1.0 / -1.3 |
+
+| Setting | E4 no-line bands 50-120 / 120-250 / 250-500 Hz: silences | footsteps (weak) | speech 1 m | E5 claps (12): retention / peak / clipped samples out (input 2 769) |
+|---|---|---|---|---|
+| NS policy 1 | -12.9 / -12.8 / -12.8 | -7.7 / -11.4 / -12.4 | -6.8 / -3.3 / -2.9 | -0.0 / +0.0 / 1 380 |
+| NS policy 3 | -23.2 / -23.0 / -23.1 | -9.4 / -17.1 / -20.6 | -8.1 / -3.9 / -3.3 | -0.0 / +0.0 / 1 374 |
+| HPF only | -19.1 / -9.9 / -2.2 | -19.1 / -10.1 / -2.1 | -19.0 / -8.9 / -1.7 | -0.3 / +0.0 / 1 428 |
+| AGC only | -2.0 / -2.0 / -2.0 | -0.9 / -1.0 / -1.2 | -0.1 / -0.1 / -0.1 | -7.2 / -2.7 / 0 |
+
+**Readings, in requirement terms.**
+1. **No setting separates hum from the floor (R1 Mode 1, R3).** At every NS policy the 60/120/180 Hz lines and the comb fall by the same amount as the flanks beside them (differences 0.0-1.5 dB) and as the floor; so the lines' prominence is unchanged (§18) and a hum stage ahead of the estimator has a clear target: line level down while the flank level stays. HPF does remove the 60 Hz line (-27.9 dB) but takes the flank with it (-26.9), and 120 Hz and the comb 16 and 3 dB: a high pass is not a hum remover for this camera's lines at 120 Hz and above.
+2. **NS takes the low band out of speech more than the mid band** (policy 1, speech 1 m: 50-120 Hz -6.8 dB against -2.9 dB at 250-500 Hz) and, on the weak footsteps, takes the low band less than the mid band (-7.7 against -12.4). In silence it is flat across bands (-12.8). This is what an attenuation-tuned noise estimator does to a sparse low-frequency source; its effect on real vehicles is untested (R4 gap).
+3. **Claps are untouched by NS** (retention 0.0 dB, peak +0.0) and **cut by AGC 7.2 dB** (peak -2.7 dB, clipping gone): AGC is the setting that changes the event, not NS.
+4. **Speech retention is within 0.6 dB for any single NS policy and 1.0 / 1.3 dB for the three-stage chain.**
+5. **E6 (ambience recovery) as defined does not measure recovery here.** The output offset is not stable inside the reference window for NS policies 2 and 3 (never within 1 dB of the 24-33 s reference over the stretch) and settles at 22 s for policy 1 (the noise estimate keeps adapting through the 23 s of `silence_1`); the stretch after the speech settles at once (0.0-1.0 s) for policy 0, 1, HPF and AGC. So the row mixes the NS floor adaptation with the response to events; **it needs a redefinition (a written amendment to §3k, before any gate use)** that references a window after a stable estimate, or reports the adaptation separately.
+
+**Self-checks.** The shim and this library agree in every cell (0 differing of 49 signals x all segments for the compared fields). The unprocessed input as candidate gives zero change by construction (the input row). `results_section18.json` is the previous run.

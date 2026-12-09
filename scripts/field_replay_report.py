@@ -40,6 +40,42 @@ def band_power(f, p, lo, hi):
     return db(np.sum(p[m]) * (f[1] - f[0]) / 32768.0 ** 2)
 
 
+def line_mask(f):
+    """True where a bin is more than 1.5 Hz from 60/120/180 Hz and from k x 29.85 Hz, k = 7..17 (gate section 3k E4)."""
+    keep = np.ones(len(f), bool)
+    for f0 in [60.0, 120.0, 180.0] + [k * COMB0 for k in COMB_K]:
+        keep &= np.abs(f - f0) > 1.5
+    return keep
+
+
+def band_power_noline(f, p, lo, hi):
+    m = (f >= lo) & (f < hi) & line_mask(f)
+    return db(np.sum(p[m]) * (f[1] - f[0]) / 32768.0 ** 2)
+
+
+def recovery_metrics(y, x):
+    """Section 3k E6 on the whole take (delay-compensated y against x): 1 s windows of the output level minus the input
+    level (dB) over two stretches, the reference offset, and the time until the offset is within 1 dB of it.
+    A: after the last start clap (7.0 s) into silence_1 (10-33 s), windows from 8 s to 33 s, reference 24-33 s.
+    B: after speech_near_1m (ends 73 s) into silence_2 (77-97 s), windows from 73 s to 97 s, reference silence_1 24-33 s."""
+    def offs(a, b):
+        out = []
+        for t in range(int(a), int(b)):
+            seg_y = y[t * FS:(t + 1) * FS].astype(float)
+            seg_x = x[t * FS:(t + 1) * FS].astype(float)
+            out.append(db(np.mean(seg_y ** 2) / 32768.0 ** 2) - db(np.mean(seg_x ** 2) / 32768.0 ** 2))
+        return np.array(out)
+    ref = float(np.mean(offs(24, 33)))
+    res = {"ref_offset_db": ref}
+    for name, (a, b) in (("A_startclaps_to_silence1", (8, 33)), ("B_speech1m_to_silence2", (73, 97))):
+        o = offs(a, b)
+        within = np.abs(o - ref) <= 1.0
+        # first window from which every later window stays within 1 dB (the whole stretch, including the silence)
+        settle = next((i for i in range(len(o)) if within[i:].all()), None)
+        res[name] = {"offsets_db": [float(v) for v in o], "settle_s": None if settle is None else float(settle)}
+    return res
+
+
 def line(f, p, f0):
     """On the whole-segment Hann periodogram (bin = 1/length, 0.02-0.06 Hz): level (dBFS, power within +-1.5 Hz) and
     prominence (dB) = peak within +-0.5 Hz over the median of the flanks 4..14 Hz away. Reproduces field_observations
@@ -51,7 +87,9 @@ def line(f, p, f0):
     flank = (np.abs(f - f0) >= 4) & (np.abs(f - f0) <= 14)
     lvl = db(np.sum(p[core]) * df / 32768.0 ** 2)
     prom = 10 * np.log10(np.max(p[peak]) / max(np.median(p[flank]), 1e-18))
-    return lvl, prom
+    # flank level (gate section 3k E1/E2): the median flank bin power over the width of the core, dBFS
+    flank_lvl = db(np.median(p[flank]) * np.sum(core) * df / 32768.0 ** 2)
+    return lvl, prom, flank_lvl
 
 
 def frame_db(x):
@@ -68,10 +106,12 @@ def seg_metrics(y, x):
     m = {"rms": db(np.mean(y.astype(float) ** 2) / 32768.0 ** 2)}
     m["bands"] = [band_power(f, p, lo, hi) for lo, hi in BANDS]
     m["speech_band"] = band_power(f, p, *SPEECH)
+    m["bands_noline"] = [band_power_noline(f, p, lo, hi) for lo, hi in BANDS]   # section 3k E4
     fl, pl = signal.periodogram(y.astype(float), FS, window="hann", detrend=False)
     for name, f0 in (("l60", 60.0), ("l120", 120.0), ("l180", 180.0)):
         m[name] = line(fl, pl, f0)
-    cl = [line(fl, pl, k * COMB0) for k in COMB_K]  # 7..17 x 29.85 Hz; 4 x 29.85 = 119.4 Hz lies 0.6 Hz from the 120 Hz mains line and is not separable
+    cl = [line(fl, pl, k * COMB0) for k in COMB_K]
+    m["comb_flank"] = float(np.mean([c[2] for c in cl]))  # 7..17 x 29.85 Hz; 4 x 29.85 = 119.4 Hz lies 0.6 Hz from the 120 Hz mains line and is not separable
     m["comb_level"] = float(np.mean([c[0] for c in cl]))
     m["comb_prom"] = float(np.mean([c[1] for c in cl]))
     fy, fx = frame_db(y), frame_db(x)
@@ -150,6 +190,8 @@ def main():
                     m["claps"] = clap_metrics(y[a_:b_], x[a_:b_], CLAP_ONSETS[s["name"]], s["start_s"])
                 res.setdefault(cn, {}).setdefault(name, {})[s["name"]] = m
             res[cn][name]["_overs"] = overs.get(f"{cn}.{name}", 0)
+            if cn == "take1" and len(y) >= 100 * FS:
+                res[cn][name]["_recovery"] = recovery_metrics(y, x)
     json.dump(res, open(corpus + "/replay/results.json", "w"))
     print("wrote", corpus + "/replay/results.json")
 

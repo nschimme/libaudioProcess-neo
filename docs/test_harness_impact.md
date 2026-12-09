@@ -28,6 +28,11 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 | 12 | **Profile switching** (R2): Mode 1 <-> Mode 2 at runtime | No test switches parameters mid-stream | Switch during speech, silence and events; check no click or discontinuity, hysteresis, and bounded re-convergence | proposed |
 | 13 | **Budget-cut axis** (S3, R9): the governor degrades under a simulated CPU/NPU shortage | No budget concept exists | Inject a budget cut on a chain with a low-priority add-on and a stage; check order of degradation, **no audio glitch or delayed frame** for frame-synchronous stages, recovery | proposed (v2 chain) |
 | 14 | **Add-on absent, removed, corrupt or oversized** (D2, S6): model on an SD card | No add-on exists | Remove the location at boot and mid-stream, corrupt the file, declare RAM above the budget: expect classical fallback, no crash, no silence, a logged reason; fuzz the manifest and model parser under ASan/UBSan | proposed |
+| 15 | **Transport and re-encode** (R12): the NVR receives G.711, AAC, Opus or L16 and re-encodes | Offline clips are processed lossless | Pass each reference clip through each transport at its usual bitrates, then the processor, then re-encode; report quality loss against processing the lossless original (Zimtohrli, delay-compensated) and the generational loss of decode-process-re-encode | proposed |
+| 16 | **Loss, jitter, drift and A/V sync** (R12): UDP loss, reordering, clock drift between camera and NVR | No test injects stream impairments | Inject loss/jitter/drift into the stream processor input; check gap handling, no NS state corruption, timestamp preservation and the known NS delay compensation (96 samples at 16 kHz) | proposed |
+| 17 | **NVR cost per channel and edge saving** (R12, H10) | No NVR measurement | Host CPU and RAM per camera channel for the processor flavours; camera CPU/RAM with the raw feed enabled and effects off | report-only |
+| 18 | **Talkback auto-switch** (D5, S13): Natural → Voice at talkback start, back at the end | No test covers a settings round trip | Simulate talkback start/stop through the IMP enable/disable calls the adapters use; check the pre-talkback settings are restored exactly, including after an aborted session | proposed |
+| 19 | **HPF rate and cutoff** (§4.6 item 26): fixed 300 Hz design at an assumed 16 kHz | HPF is gated for speed, not for what it does at 8/32/48 kHz | Measure the -3 dB point at 8, 16, 32 and 48 kHz and whether a caller cutoff is honoured; a prerequisite for any Mode 1 hum claim | proposed |
 
 ## 3. Risks and cautions
 - **Metric mixing.** Do not put vendor CPU/RAM or VOXA metrics into the same table as gate rows without a "context" label.
@@ -39,4 +44,4 @@ written pass rule before it is scored) or *report-only* (printed beside the gate
 ## 4. Suggested order
 1. Fix defect 22 (the `profile_path` question is settled, §4.6 item 23) and add the NULL-`far` guard (small, testable), then add rows 1-3 (they test the contract we already promise).
 2. Add report-only rows 4, 5, 7 to the gate summary without pass rules.
-3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it. Rows 10-14 need the R4 corpus, the v2 chain or the governor first (`architecture_v2.md` phases P4-P6).
+3. Pre-register rows 6 and 8 together with the first v2 or learned-audio candidate, before scoring it. Rows 10-14 need the R4 corpus, the v2 chain or the governor first (`architecture_v2.md` phases P4-P6); rows 15-17 need the NVR stream processor (P7); rows 18-19 can start with P0.

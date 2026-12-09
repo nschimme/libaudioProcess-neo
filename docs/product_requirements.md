@@ -2,86 +2,100 @@
 
 **Owner of:** requirements from users and the maintainer, the decisions taken on them, and their status against the current code and documents.
 **This page records input; it changes no gate.** A requirement becomes a gate only through a pre-registered rule in `quality_gate_proposal.md`; harness and metric
-consequences are listed in `test_harness_impact.md`, the design response in `architecture_v2.md`, external resources in `resources.md`. Written 2026-12-09.
+consequences are in `test_harness_impact.md`, the design response in `architecture_v2.md`, external resources in `resources.md`. Written 2026-12-09.
 
 ## 1. Sources
 - **U1:** one user's synthesis of a community discussion, pasted by the maintainer ("one user, there may be more"). The discussion itself was not read.
-- **U2:** the maintainer, in conversation (algorithm variety, priorities, configurability).
-- **S1-S13:** suggestions by the documentation author. **Unconfirmed**: accept, edit or strike each (section 4).
+- **U2:** the maintainer (algorithm variety, priorities, configurability).
+- **U3:** the maintainer: other streamers exist (Prudynt, TIMPS), so the solution must be pluggable, not Raptor-specific.
+- **U4:** the maintainer: consider running the processing **on an NVR** instead of, or in addition to, the camera.
+- **S1-S14:** suggestions by the documentation author, now decided (D5).
 
 ## 2. Requirements
 
 | Id | Source | Requirement | Status today |
 |---|---|---|---|
 | **R1** | U1 | **Two operating modes.** *Mode 1, passive surveillance/recording (environment preservation):* keep ambient and non-speech cues (vehicles, footsteps, alarms); strip hardware artefacts: self-noise (electrical/sensor buzz, Wi-Fi RF transients) and optionally wind. *Mode 2, two-way/intercom (speech isolation):* suppress all non-voice background for intelligibility. | **Not met.** NS policies 0-3 are attenuation levels aimed at speech isolation; evaluation rewards removing environmental sound. |
-| **R2** | U1 | A simple **user-facing switch** (profile or flag) between the modes, not only default tuning; later, dynamic switching by the streamer/daemon (e.g. Raptor) when a two-way session starts. | **Not met.** Only the application's per-call settings reach the library. |
-| **R3** | U1 | **HPF first:** camera hum can sit 30-50 dB above the wanted signal and overwhelm FFT-based NS; a clean, aggressive HPF must run before spectral estimation. | **Conflicts with v1.** `libimp` fixes the order AEC → NS → AGC → HPF (RE doc §4); the library cannot reorder it. |
-| **R4** | U1 | **Evaluation data for surveillance.** Public telephony sets treat environment as noise; build a corpus from clean speech and ambient sources overlaid with recorded camera self-noise and wind; later usable as ML training data. | **Not met.** No self-noise or wind material; H6 mixes ESC-50 events in as noise. Candidate sources: `resources.md`. |
-| **R5** | U1 | **Data discipline:** development sets (about 10-12 tuning variants per round) kept apart from sealed single-use held-out sets. | **Met** (gate §3i budget of 12; `design_and_interface.md` §5). Applies to any R4 corpus. |
-| **R6** | U1 | **Three non-negotiable gates** for any replacement of the baseline: quality (match/beat on delay-compensated metrics, no catastrophic outliers, clean-speech *and environment* preservation), footprint (static RAM, peak heap, peak stack, `.text` ≤ baseline), CPU (deterministic opcode-cycle estimates backed by on-device checks). | **Mostly met** (gate §3, §3a, §3b). Gaps: environment preservation is not a gated clause; the on-device run is a one-off per release candidate and not yet done; no quality row for hum removal. |
-| **R7** | U1 | **Offline-first workflow:** fast offline harness for daily iteration, slow chamber recordings only at milestones. | Offline harness met; no chamber-recording step defined. |
-| **R8** | U2 | **Selectable algorithms per function**, classical and NN (noise reduction, echo cancellation, event/species classification, ...). | **Not met.** One fixed implementation per module; no plugin or NN path. |
-| **R9** | U2 | **Priority between algorithms**, configurable per user/product (some prioritise BirdNET-class classification, others noise reduction); priority decides who gets the budget and who degrades first. | **Not met.** No budget or scheduler concept in the library; the NN daemon's scheduler is video-only. |
-| **R10** | U2 | The choices above are **user-facing settings** with sensible defaults. | **Not met.** |
+| **R2** | U1 | A simple **user-facing switch** between the modes, not only default tuning; later, automatic switching by the streamer when a two-way session starts. | **Not met.** Only the application's per-call settings reach the library. |
+| **R3** | U1 | **HPF first:** camera hum can sit 30-50 dB above the wanted signal and overwhelm FFT-based NS; a clean, aggressive HPF must run before spectral estimation. | **Conflicts with v1** (`libimp` fixes the order AEC → NS → AGC → HPF), **and the existing HPF is a fixed 300 Hz design for 16 kHz that ignores the caller's cutoff** (§4.6 item 26): too high for Mode 1 (it strips vehicle and footstep energy), wrong at other rates. |
+| **R4** | U1 | **Evaluation data for surveillance:** clean speech and ambient sources overlaid with recorded camera self-noise and wind; later usable as ML training data. | **Not met.** No self-noise or wind material; H6 mixes ESC-50 events in as noise. Candidate sources: `resources.md`. |
+| **R5** | U1 | **Data discipline:** development sets (about 10-12 variants per round) apart from sealed single-use held-out sets. | **Met** (gate §3i; `design_and_interface.md` §5). Applies to any R4 corpus. |
+| **R6** | U1 | **Three non-negotiable gates** for any replacement of the baseline: quality (match/beat on delay-compensated metrics, no catastrophic outliers, clean speech *and environment* preserved), footprint (static RAM, peak heap, peak stack, `.text` ≤ baseline), CPU (deterministic cycle estimates backed by on-device checks). | **Mostly met** (gate §3, §3a, §3b). Gaps: environment preservation is not a gated clause; on-device run not yet done; no hum-removal quality row. |
+| **R7** | U1 | **Offline-first workflow:** fast offline harness daily, slow chamber recordings at milestones. | Offline harness met; no chamber step defined. |
+| **R8** | U2 | **Selectable algorithms per function**, classical and NN. | **Not met.** |
+| **R9** | U2 | **Priority between algorithms**, configurable (some users prioritise BirdNET-class classification, others noise reduction); priority decides who gets the budget and who degrades first. | **Not met.** |
+| **R10** | U2 | The choices are **user-facing settings** with sensible defaults. | **Not met.** |
+| **R11** | U3 | **Streamer-neutral:** works with Raptor, Prudynt, TIMPS and future streamers without any one streamer's configuration or daemons being required. | **Partly met in v1** (every streamer reaches the library through IMP: `libimp` or OpenIMP; Prudynt's audio class uses the IMP audio API, TIMPS not read). **Not met for policy** (no streamer-neutral configuration exists). |
+| **R12** | U4 | **Placement:** processing may run **on the camera (edge), on an NVR/server, or split**; the same algorithms and the same policy apply wherever they run. | **Not met.** The library is only reachable through the vendor `libimp` call chain on the camera; there is no stream-in/stream-out form. A host build already exists (the evaluation harness). |
 
-## 3. Decisions (maintainer, 2026-12-09)
-- **D1.** There is a **built-in default priority**, and it is **configurable**. A missing or invalid setting falls back to the default, never to "nothing runs".
-- **D2.** Optional models (BirdNET and similar) are **add-ons installed separately, for example on an SD card**, not part of the default image. They do not enter the base image, flash budget or base footprint gate.
+## 3. Decisions
+Maintainer decisions are marked M; **delegated** decisions were handed to the documentation author with the advisor's recommendation or a stated principle, and stay open to community feedback.
 
-**Consequences of D2 (proposals, to be confirmed):**
-- **Discovery at runtime** by scanning a configured location; the card may be absent at boot, removed or inserted later; absence means the classical path, never an error.
-- **RAM is the hard limit, not licence.** BirdNET V2.4 is about **36.4 MB as an FP32 TFLite file** (no INT8 size found; `resources.md`), while a T41 camera has about 13.5-17.5 MB free with the full stack. Therefore the **add-on manifest must declare its RAM** (and flash/NPU needs), and **install or load must refuse a model that does not fit** the budget (S4). "Loaded once into RAM" only holds for models that fit.
-- **SD cards are slow and wear out:** load once, never page per inference; logs and PCM dumps do not default to the card; a failed read is a fallback event.
-- **Add-on licences** no longer block the image (BirdNET's models are CC BY-NC-SA per its listings; read the upstream licence file), but each add-on carries its licence in the manifest. Add-ons are untrusted input (S11); whether they must be signed is open.
-- **Gates:** the base image's gates cover built-in algorithms only; an add-on that claims support is gated by its own rows (S9) and still shares the CPU/NPU budget.
+| Id | Decision |
+|---|---|
+| **D1** (M) | There is a **built-in default priority**, and it is **configurable**. A missing or invalid setting falls back to the default, never to "nothing runs". |
+| **D2** (M) | Optional models (BirdNET and similar) are **add-ons installed separately, for example on an SD card**, not part of the default image. |
+| **D3** (M) | The **proposed default order is accepted**: (1) AEC while a two-way session is active; (2) hum/self-noise HPF; (3) noise reduction per the active profile; (4) AGC; (5) howling suppression; (6) installed add-on classifiers. "Protected" (D4) is a separate attribute and changes the effect of the order slightly. |
+| **D4** (delegated; advisor's recommendation adopted) | **Protected stages (never demoted at runtime):** AEC while the speaker plays; HS while the speaker plays (where wired); HPF and AGC (about 0.1 % of a core each at 16 kHz, so demoting saves nothing and audibly changes the sound; they change only with the profile). **Demotable:** NS (step the policy down with a ramp, never cut hard) and add-on models (always first). **Alarm preservation (S12) is a constraint on NS in every profile, not a stage.** **Enforced by admission, not at runtime:** the protected stages' budget is reserved when an add-on is enabled or loaded, and the add-on is refused or paused rather than a protected stage demoted; during talkback on small SoCs add-ons will often pause, and the status says so (S10). Under the vendor `libimp` the streamer adapter enforces it. |
+| **D5** (delegated; chosen by the best-security-camera-experience principles) | **S1-S14 are all accepted**, with the edits in section 4. Principles: correct with zero configuration; recordings are evidence (never lose events or alarms); talkback just works (no echo, no squeal, automatic switching); never fail silently; one simple control, everything else under Advanced; no regression on a firmware update. |
+| **D6** (M, answer 4) | The **policy is streamer-neutral and pluggable** (R11): one schema owned at firmware level by Thingino, not in any streamer's configuration, with a small dependency-free C reference parser that any streamer links; each streamer writes an adapter (section 5). Share libraries, not cross-streamer daemons (the precedent of raptor-hal #30). |
 
-## 4. Suggestions awaiting confirmation (S1-S13)
+**Consequences of D2:** discovery at runtime by scanning a configured location (the card may be absent at boot, removed or inserted later; absence means the classical path); **RAM is the hard limit** (BirdNET V2.4 is about 36.4 MB as an FP32 TFLite file against 13.5-17.5 MB free on a T41 camera; `resources.md`), so the **add-on manifest declares RAM, flash, NPU/CPU need, licence and version, and install or load is refused if it does not fit**; SD cards are slow and wear out (load once, never page per inference; logs and PCM dumps do not default to the card); add-ons carry their licence (BirdNET models are CC BY-NC-SA per its listings, read the upstream file), are untrusted input (S11), and are gated by their own rows when they claim support (S9). Whether add-ons must be signed is open.
 
-| Id | Proposal | Why |
+## 4. Suggestions S1-S14: status and the edits that apply (D5)
+
+| Id | Proposal | Status and edit |
 |---|---|---|
-| **S1** | **Routing and budget priority are separate things.** *Routing* decides which tap a consumer reads (raw, Mode 1, Mode 2); *budget priority* decides who gets CPU/NPU/RAM and who degrades first. "Prioritise BirdNET" is mostly a routing choice (give it the raw pre-NS tap) plus a budget share; it does not mean "degrade NS first". | Conflating them sends users to the wrong mechanism. |
-| **S2** | **Priority is enforced in three places**, each by a different component (section 5). | The library cannot schedule the NPU or see video load; the daemon cannot change a stage's internals. |
-| **S3** | **Degradation ladder with no glitch:** when the budget is short, the lowest-priority algorithm drops first, in a documented order, with hysteresis and click-free switching; frame-synchronous audio is never delayed by a lower-priority model. | Non-preemptible shared NPU; audio deadlines of 10-40 ms (`related_raptor_hal_nn_api.md`). |
-| **S4** | **Resource budgets** (CPU share, RAM, flash, NPU time) per SoC class, defaulted from capabilities, overridable; add-on manifests declare their needs (D2). | One binary serves 64 MB boards and larger SoCs. |
-| **S5** | **Configuration model:** profiles plus overrides; runtime switching; validation; a capability query so a UI offers only what exists; compatibility with `webrtc_profile.ini` and the camera's configuration. | R2, R10. |
-| **S6** | **Model lifecycle:** package format and version, integrity hash, size budget, update independent of firmware, per-SoC blob, **mandatory classical fallback** if a model is missing, corrupt or too slow. | A failed model must not silence the camera. |
-| **S7** | **Licensing:** core stays MIT and clean-room; every shipped model carries its licence; user-supplied models are first-class (relaxed by D2). | |
-| **S8** | **Latency per profile:** intercom low, recording tolerant; each algorithm declares its added delay. | NS adds 96 samples at 16 kHz today. |
-| **S9** | **Supported-combination matrix and gating:** each algorithm passes its own gate; user combinations are not individually gated, so the supported set is listed and tested. Priority is a degradation order, **not a quality weighting inside the gate**. | Keeps pre-registered metrics meaningful. |
-| **S10** | **Observability:** active algorithm, why degraded, per-stage cost, dropped frames; PCM dump for support (not to the SD card by default). | Field debugging. |
-| **S11** | **Privacy and security:** audio stays on the device; model files are untrusted input (bounds-checked, fuzzed); no network use. | |
-| **S12** | **Do-not-suppress classes** (smoke alarms, sirens, glass break) in every mode, with a preservation test. | A security camera that removes an alarm has failed. |
-| **S13** | **Safe defaults:** everything off by default, opt-in features cost nothing when off, v1 callers see no change. | Footprint and compatibility gates. |
-| **S14** | **Multiple simultaneous output profiles from one capture** (raw wideband for a classifier, Mode 1 for recording, Mode 2 for intercom). | Different consumers want opposite processing; the raw tap is a `rad`/`libimp`/OpenIMP change, the library side is a v2 multi-profile chain. |
+| **S1** | **Routing and budget priority are separate.** *Routing* decides which tap a consumer reads; *budget priority* decides who gets CPU/NPU/RAM and who degrades first. "Prioritise BirdNET" is mostly routing (the raw tap) plus a budget share, not "degrade NS first". | accepted |
+| **S2** | Priority is enforced in three places by different components (section 5). | accepted |
+| **S3** | **Degradation ladder with no glitch**: lowest priority drops first with hysteresis and click-free switching; frame-synchronous audio is never delayed by a lower-priority model. | accepted; a requirement for the v2 chain (phases P4/P5), not near-term work |
+| **S4** | Resource budgets (CPU share, RAM, flash, NPU time) per SoC class; add-on manifests declare needs. | accepted; **budgets are automatic, not a user setting** |
+| **S5** | Configuration model: profiles plus overrides, runtime switching, validation, capability query, compatibility with `webrtc_profile.ini` and the camera's configuration. | accepted; **user-facing: one setting "Audio: Natural (default) / Voice / Custom"**; priority list, budgets and overrides under Advanced; add-ons appear only when installed |
+| **S6** | Model lifecycle: package, version, integrity hash, size budget, update independent of firmware, per-SoC blob, **mandatory classical fallback**. | accepted |
+| **S7** | Licensing: core stays MIT and clean-room; every shipped model carries its licence; user-supplied models first-class. | accepted (relaxed by D2) |
+| **S8** | Latency per profile: intercom low, recording tolerant; each algorithm declares added delay. | accepted |
+| **S9** | Supported-combination matrix; priority is a degradation order, **not a quality weighting inside the gate**. | accepted; **the UI offers only supported combinations** |
+| **S10** | Observability: active algorithm, why degraded, per-stage cost, dropped frames; PCM dump not to the SD card by default. | accepted; **status visible to the user**, for example "bird detection paused: talkback active" |
+| **S11** | Privacy and security: audio stays on the device (or the user's own NVR), model files untrusted (bounds-checked, fuzzed), no network use by the library. | accepted |
+| **S12** | **Do-not-suppress classes** (smoke alarms, sirens, glass break) in every mode, with a preservation test. | accepted (a constraint on NS, D4) |
+| **S13** | Safe defaults: everything off, opt-in costs nothing when off, v1 callers unchanged. | accepted, **split**: *library:* no behaviour change for v1 callers; *product default:* **Natural (Mode 1) for recording and live view, with an automatic switch to Voice while talkback is active** |
+| **S14** | Several simultaneous output profiles from one capture. | accepted as an **internal capability, never a user setting** |
 
-## 5. Where priority is held and enforced (the single configuration)
-There must be **one priority configuration** (the default plus user overrides); its owner and storage are open (Thingino config, Raptor config, WebUI). It reaches three enforcement points:
+**Shippable in v1 with no new DSP:** until a Mode 1 candidate passes the gates, "Natural" means today's effects-off chain (about Mode 1 by omission); talkback turns on the existing AEC/NS/AGC through IMP calls and turns them off afterwards. Both Raptor (`rad` ties AEC to the speaker) and Prudynt (`IMPBackchannel`) already know when talkback is on. This needs a test that **the pre-talkback settings are restored**.
+
+## 5. Where priority and placement are held and enforced
+
+One **streamer-neutral policy** (D6) holds: profiles, the default order and protected set (D3, D4), the add-on location, budgets, and **where each function runs (placement, R12)**. Its owner is Thingino at firmware level; storage and format (INI or JSON at a fixed path) are open. It reaches these enforcement points:
 
 | Layer | What it controls | How it learns its share |
 |---|---|---|
-| **A. This library** (record thread: HPF, AEC, NS, AGC, HS and, in v2, CPU-ML plugins) | Which stages run and how heavy; degradation order | **v2 callers:** a profile/budget call on the chain (`architecture_v2.md` §4). **Vendor `libimp` (v1):** no priority channel exists; the application translates the priority list into the per-call settings the ABI has (NS on/off and level, AGC, HPF enables). The only library-side alternative is reading a configuration file from a fixed location (the AEC INI path proves file configuration works, but NS and AGC have no path today); that adds **global, process-wide state to the library** and is listed as an option with that trade-off, not a recommendation. |
-| **B. NPU and event models** | Which model runs next on the shared accelerator, rates, who is dropped | The daemon's scheduler (`rai`/Raptor, `related_raptor_hal_nn_api.md`); needs a priority and latency budget in the manifest, which the NN stack does not have yet. |
-| **C. Routing** | Which consumer reads which tap/profile | `rad`/`libimp`/OpenIMP (raw tap) and the v2 chain (output profiles). |
+| **A. This library** (record thread; and, on an NVR, the stream processor) | Which stages run and how heavy; degradation order | **v2 callers:** a profile/budget call on the chain (`architecture_v2.md`). **Vendor `libimp` (v1):** no priority channel exists; the **streamer adapter** translates the policy into the per-call settings the ABI has (NS on/off and level, AGC, HPF enables) and signals talkback with the IMP enable/disable calls. **The library never overrides explicit caller settings.** Reading the policy file itself is possible only for parameters the v1 ABI cannot carry, or in v2, and adds process-wide state (a trade-off, not a default). |
+| **B. NPU and event models** | Which model runs next on the shared accelerator | The NN scheduler (`rai` for Raptor; other streamers link `libraptor_hal_nn`); needs a priority and latency budget in the manifest, which the NN stack does not have yet. |
+| **C. Routing and placement** | Which consumer reads which tap/profile; edge, NVR or split | `rad`/`libimp`/OpenIMP and the streamers (raw tap, extra audio tracks); the NVR stream processor (`architecture_v2.md` §5). |
 
-Layer A cannot see layers B or C: under the vendor `libimp` there is **no input to the library that says "an add-on classifier is running, degrade NS"**. Budget sharing between a classifier and the DSP chain therefore has to be decided where both are visible: the application or daemon, which then sets the library's per-call settings.
+**Adapter duties per streamer:** map its UI/config onto the schema; signal talkback (IMP calls in v1, a profile call in v2); read the same schema for its NN host. **To verify before claiming support:** which `IMP_AI_Enable*` calls Prudynt's `IMPAudio` makes; TIMPS's audio path is unread (an earlier repository search returned an unrelated project, so TIMPS is not cited).
 
-**Proposed built-in default priority (for discussion; not decided):** (1) AEC while a two-way session is active; (2) hum/self-noise HPF; (3) noise reduction per the active profile; (4) AGC; (5) howling suppression; (6) installed add-on classifiers. Rationale: frame-synchronous speech and recording quality first, droppable event models last. A user who prioritises BirdNET moves the add-on up and gives it the raw tap. The default list contains only built-in algorithms; an add-on registers itself at the end of the list unless the administrator places it.
+Under the vendor `libimp` there is **no input to the library that says "an add-on classifier is running, degrade NS"**: budget sharing between a classifier and the DSP chain is decided where both are visible (the streamer adapter or the daemon).
 
-## 6. Consequences for the existing work
-- **R1/R2 become profiles**, with Mode 1 and Mode 2 as the first two entries; a priority list (R9) decides what a profile may enable under budget pressure.
-- **R6 gates apply per algorithm and per supported combination** (S9), plus a budget-behaviour axis (S3: no audio glitch under a simulated budget cut); the three gate axes stay.
-- **R4 also serves classifier evaluation:** labelled event audio is needed, not only noise recordings.
-- **Harness rows** for all of this are in `test_harness_impact.md` (rows 9-14); none is pre-registered.
-- **Raptor leaves HPF, NS and AGC off by default**, so Mode 1 already holds by omission on a default camera.
+## 6. Placement: edge, NVR or split (U4)
+The maintainer asked whether this software should also (or instead) run on an NVR, the camera sending unfiltered audio and the NVR decoding, post-processing and re-encoding, noting that microphone and speaker are not both sent over RTSP. Analysis and recommendation are in `architecture_v2.md` §5. **Status: a proposal, not a decision** (open question 1 below). In short: a split is recommended: the camera keeps the **real-time, echo-path-dependent and cheap stages** (AEC, HS, HPF, talkback), and sends **high-fidelity unprocessed audio** for the NVR to do **heavy, non-real-time** work (NS Mode 1/2 renditions, classifiers such as BirdNET, reprocessing archives).
 
-## 7. Open questions
+## 7. Consequences for the existing work
+- **R1/R2 become profiles**; the priority list (R9) decides what a profile may enable under budget pressure.
+- **R6 gates apply per algorithm and per supported combination** (S9), plus a budget-behaviour axis (S3); the three axes stay.
+- **R4 also serves classifier evaluation:** labelled event audio is needed.
+- **Harness rows** for all of this are in `test_harness_impact.md` (rows 9-19); none is pre-registered.
+- **R3:** the HPF finding (§4.6 item 26) means the v1 preset table cannot claim a hum-removing HPF for Mode 1; Mode 1 needs a profile-dependent low cutoff plus a mains-hum notch (v2), or an NVR-side filter.
+- Raptor leaves HPF, NS and AGC off by default, so Mode 1 holds by omission on a default camera.
+
+## 8. Open questions
 **For the maintainer**
-1. **Confirm or change the proposed default priority order**, and say whether any stage is **non-demotable** (for example AEC during talkback).
-2. Which of **S1-S14** to accept, edit or strike.
-3. Priority semantics: strict ordered list, weights or named presets? Owner and storage of the single configuration?
-4. Do add-ons need signatures? Where is the add-on location (SD mount path)?
+1. **Placement (U4):** adopt the recommended split (edge: AEC/HS/HPF/talkback; NVR: heavy NS, classifiers, reprocessing)? Which transport for unprocessed audio (section 6 of `architecture_v2.md`: L16 or high-bitrate Opus) and which NVR targets first (ffmpeg/go2rtc/Frigate)?
+2. Policy storage and format (INI or JSON, path), and who owns the reference parser.
+3. Do add-ons need signatures? Add-on location (SD mount path)?
+4. Does the community accept D4/D5 (delegated decisions)?
 
 **For the user community**
-5. Which behaviours define Mode 1 as a measurable clause: hum/self-noise removal depth, event preservation, no speech loss, wind reduction? Thresholds? Is wind in scope for the first candidate?
-6. Who can record camera self-noise and wind (cameras, SoCs, conditions), under which licence, so the corpus can be published?
-7. Should the first HPF/NS ordering change be an in-stage front-end filter (v1) or wait for the v2 chain?
+5. Which behaviours define Mode 1 as a measurable clause (hum/self-noise depth, event preservation, no speech loss, wind)? Thresholds? Is wind in scope for the first candidate?
+6. Who can record camera self-noise and wind (cameras, SoCs, conditions) under which licence?
+7. Should the first HPF/NS ordering change be an in-stage front-end filter (v1) or wait for the v2 chain or the NVR path?

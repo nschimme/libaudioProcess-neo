@@ -60,3 +60,34 @@ Camera `192.168.0.39` is the Frigate camera **front_door** (the one with the 30.
 ## 8. Consequence for the project
 - **The reference situation for Mode 1 is "effects off"**, which is also Raptor's code default: the camera's raw noise (hum, comb, the audible rhythm) reaches users **unfiltered today**, so any improvement (hum/comb notch, thump and wind handling) is measured against raw audio, not against the legacy chain. The oracle comparison of the gate (legacy WebRTC NS at policy levels) is a different question: how this library compares when a user switches NS on.
 - **The raptor.conf template** (commented `true` examples against `false` code defaults, section 6) misled the discussion; the live camera shows the code defaults.
+
+## 9. Experiments on the camera (maintainer-authorised, 2026-12-09)
+**Setup.** The maintainer switched the main stream to **25 fps** and authorised toggling NS, HPF and AGC. Audio was pulled from the live go2rtc sub-stream (the same AAC capture, 16 kHz mono), 40-45 s per condition, quiet room, **no stimulus played**; effects switched with `raptorctl rad set-hpf/set-ns/set-agc` (running state only, nothing saved to the camera's configuration). The library in use is the upstream WebRTC-wrapping build installed on the camera (size 75,056 bytes). **All effects were set back off afterwards** (`rad status`: `aec`, `ns`, `hpf`, `agc` false); `libaudioProcess` stays mapped in `rad` until `rad` restarts, because it was loaded when the first effect was enabled.
+
+**Frame-rate test (finding 3 re-examined).** All comb lines in both recordings sit on a **5.0035 Hz grid**: at 25 fps the fundamentals are 25.018 Hz (50.04, 75.04, 100.07, 150.11 Hz), at 30 fps 30.02 Hz; the same factor 1.0007 shows the camera's frame clock runs about 0.07 % fast. Averaged over several lines, against the local floor:
+
+| Line family | 30 fps (5 clips) | 25 fps |
+|---|---|---|
+| multiples of 30 Hz, not of 25 (210, 270, 330, 360, 390, 420, 450 Hz) | 16.1 dB | 19.2 dB |
+| multiples of 25 Hz, not of 30 (125, 175, 200, 225, 275, ... 475 Hz) | 5.5 dB | 9.5 dB |
+| other 5 Hz-grid lines (40, 55, 65, 85 ... 195 Hz) | 6.6 dB | 13.3 dB |
+
+The 25 Hz and other 5 Hz-grid lines **rose** when the main stream changed; the 30 Hz family **did not go away**. **Reading:** the noise is **frame-clock synchronous** (supported), but it is **not isolated to the main stream**: the unchanged 5 fps sub stream (5.0035 Hz and harmonics) and mains hum also land on these frequencies, so the main-stream contribution cannot be separated by this test alone. **Next test:** also change the sub-stream frame rate (for example to 10 fps) or disable the sub stream, then repeat.
+
+**Effects A/B (noise only; levels in dBFS, line prominence in dB against the local floor):**
+
+| Condition | rms | 50-120 Hz | 120-250 Hz | 2-8 kHz floor | 60/120/180 Hz line prominence | comb mean prominence |
+|---|---|---|---|---|---|---|
+| raw (effects off) | -46.8 | -53 | -60 | -63 | 35/30/19 | 18.3 |
+| HPF on | -54.8 | **-76** | -69 | -63 | 36/30/22 | 16.3 |
+| NS on, level 1 | -57.9 | -65 | -71 | **-75** | 36/29/21 | 16.8 |
+| NS on, level 3 | -58.0 | -67 | -71 | -75 | 32/30/22 | 16.8 |
+| AGC on (target 10 dBFS, compression 0) | -48.5 | -54 | -61 | -65 | 38/30/20 | 17.1 |
+
+- **HPF** removes 23 dB around 50-120 Hz and 9 dB at 120-250 Hz, nothing above 250 Hz, and attenuates the hum **by level**, but the narrow lines stay as prominent against the (also lowered) local floor.
+- **NS** lowers the whole spectrum by about 12 dB, hum and comb included, and leaves their **prominence unchanged**: a stationary suppressor sees tonal hum as noise and treats it like the floor. **Levels 1 and 3 give nearly the same result in this noise-only case** (the 23 dB floor of policy 3 is not reached; the floor at -75 dBFS may be limited by the AAC encoder or ADC noise, not examined).
+- **AGC** changes the level by about 2 dB and nothing else measurable.
+- **Not measured:** speech or music preservation, pumping with real content, echo (these need a stimulus; `product_requirements.md` R1, S12). No thumping or periodic bursts were seen in any condition (same statistics as section 2).
+
+**Consequence for the design.** The camera's hum and comb are **narrow-band, stationary and frame/mains related**; neither the legacy HPF nor the legacy NS separates them from the floor. This supports a **tracking line/comb filter with runtime-estimated frequencies** (`architecture_v2.md` §4 item 1, rule tables) rather than a high-pass or more suppression, and it gives harness row 10 its first concrete target: lines on a 5.0035 Hz grid (frame clock) plus mains.
+

@@ -832,6 +832,12 @@ Side effect: the Makefile `SWEEP_SRC` now links all sources (the v1 wrappers ref
 4. **Cost:** footprint and cycles as §3s rule 3 (v1 `.text` +256 B at most, AGC heap 84 B unchanged, cycles within 1 %).
 Not claimed: row (e) of §3o (no ramp on a mode switch of a running stream); it stays open and is reported as such.
 
+### 3t result (2026-12-10; baseline `14a1ccf` (the commit before the step), candidate `bb7fce4`; no audio data)
+1. **v1 unchanged: PASS.** The 51-row table is identical to the baseline on the host and under `qemu-mipsel -cpu XBurstR2`; `check_abi.sh` passes; exported symbols unchanged.
+2. **AGC core rows: PASS** (`test_agc_core_modes`, 8/16/48 kHz): modes 1, 3 and -1/7 bit-identical to mode 2; mode 0 returns the input; mode 4 at 0 dB leaves the quiet tone unchanged; mode 4 at 12 dB is +12.000 dB from the first block and after the burst at all three rates; a configure from mode 2 to 4 applies the fixed gain at once. (Mode 2 through the core equals v1: the golden AGC rows run the same code with the wrapper's mode.) Row (e) of §3o (ramp on a mode switch) is not claimed.
+3. **HPF core rows: PASS** (`test_hpf_core`): the default is 80 Hz at 8, 16, 32 and 48 kHz and the -3 dB point of the designed filter is 80.00 Hz at each; capped at rate/4 (200 Hz gives 50); the v1 design equals the core design at 300 Hz / 16 kHz bit for bit; the core filter equals OpenIMP's design (re-implemented in the test from `openimp_fx_hpf_setup`) within 1 LSB on 100 Hz and 1 kHz tones.
+4. **Cost: partly FAIL as written.** `make test`, `make test-asan`, `make test-mips` pass. `.text` 45 951 -> 46 063 B (+112 B, inside +256 B; cumulative since before §3s: +336 B, +0.73 %); AGC heap 84 B unchanged; AEC, NS and HPF cycles +0.00 %. **AGC cycles per 10 ms frame: 9 818 -> 10 076 at 16 kHz (+2.63 %) and 6 362 -> 6 512 at 8 kHz (+2.36 %), outside the 1 % limit.** The cause is the added mode tests (one per call and one per block end) and the passthrough path in the single AGC function. The absolute cost is +258 and +150 cycles per frame, about 0.15 % of NS+AGC+HPF at 16 kHz. Not amended away: the row is reported as failed. Options for the maintainer or the next step: accept it with a dated amendment, or move the fixed-gain and passthrough paths out of the shared loop so the adaptive path is unchanged (needs a rebuild of this row).
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

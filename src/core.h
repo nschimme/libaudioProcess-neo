@@ -47,6 +47,12 @@ struct modern_agc *agc_core_create(int sample_rate, int min_level, int max_level
 int  agc_core_configure(struct modern_agc *st, int min_level, int max_level,
 			int mode, int sample_rate, WebRtcAgcConfig config);
 void agc_core_get_config(const struct modern_agc *st, WebRtcAgcConfig *out);
+/* v1's path: always the adaptive processing, whatever the configured mode (no mode test, cost-neutral). */
+int  agc_core_process_adaptive(struct modern_agc *st, const int16_t *const *in_near,
+			       size_t num_bands, size_t samples, int16_t *const *out,
+			       int32_t in_mic_level, int32_t *out_mic_level,
+			       uint8_t *saturation_warning);
+/* The mode-aware path (v2). */
 int  agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 		      size_t num_bands, size_t samples, int16_t *const *out,
 		      int32_t in_mic_level, int32_t *out_mic_level,

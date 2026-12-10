@@ -99,8 +99,8 @@ int audio_process_agc_process(void *agc, const int16_t *const *in_near,
 			      uint8_t *saturation_warning)
 {
 	(void)echo;
-	return agc_core_process(agc, in_near, num_bands, samples, out,
-				in_mic_level, out_mic_level, saturation_warning);
+	return agc_core_process_adaptive(agc, in_near, num_bands, samples, out,
+					 in_mic_level, out_mic_level, saturation_warning);
 }
 
 int audio_process_agc_free(void *agc)

@@ -292,9 +292,8 @@ static void agc_block_update(struct modern_agc *st)
 	st->pause_applied = st->pause;
 }
 
-/* mode 0: out equals in (kept out of line so the processing function stays a leaf: no extra register saves) */
-static __attribute__((noinline))
-int agc_passthrough(const int16_t *const *in_near, size_t num_bands, size_t samples,
+/* mode 0: out equals in */
+static int agc_passthrough(const int16_t *const *in_near, size_t num_bands, size_t samples,
 		    int16_t *const *out, uint8_t *saturation_warning)
 {
 	for (size_t b = 0; b < num_bands; b++)
@@ -305,11 +304,19 @@ int agc_passthrough(const int16_t *const *in_near, size_t num_bands, size_t samp
 	return 0;
 }
 
-static inline __attribute__((always_inline))
-int agc_run(struct modern_agc *st, const int16_t *const *in_near,
-		   size_t num_bands, size_t samples, int16_t *const *out,
-		   uint8_t *saturation_warning)
+/* The adaptive path, exactly as v1 runs it: no mode test anywhere in it (gate 3t cost row). The fixed-gain mode
+ * runs through it too (gain step 0, unreachable block end: agc_fixed_gain). */
+int agc_core_process_adaptive(struct modern_agc *st, const int16_t *const *in_near,
+			      size_t num_bands, size_t samples, int16_t *const *out,
+			      int32_t in_mic_level, int32_t *out_mic_level,
+			      uint8_t *saturation_warning)
 {
+	if (!st || !in_near || !*in_near || !out || !*out || samples == 0)
+		return -1;
+
+	if (out_mic_level)
+		*out_mic_level = in_mic_level;
+
 	const int limiter_on = st->config.limiterEnable;
 	uint8_t saturated = 0;
 
@@ -404,26 +411,26 @@ int agc_run(struct modern_agc *st, const int16_t *const *in_near,
 	return 0;
 }
 
+/* The mode-aware entry (v2). v1 calls agc_core_process_adaptive directly and so ignores the mode. */
 int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 		      size_t num_bands, size_t samples, int16_t *const *out,
 		      int32_t in_mic_level, int32_t *out_mic_level,
 		      uint8_t *saturation_warning)
 {
-	if (!st || !in_near || !*in_near || !out || !*out || samples == 0)
-		return -1;
-
-	if (out_mic_level)
-		*out_mic_level = in_mic_level;
-
-	if (st->mode == 0)
-		return agc_passthrough(in_near, num_bands, samples, out, saturation_warning);
-	if (st->mode == 4) {
-		/* fixed gain through the same loop: the gain step is 0 and the block length is so long that the
-		 * adaptation never runs (agc_fixed_gain); only the peak and position are reset per call */
-		st->block_peak = 0;
-		st->sub_pos = 0;
+	if (st && in_near && *in_near && out && *out && samples) {
+		if (st->mode == 0) {
+			if (out_mic_level)
+				*out_mic_level = in_mic_level;
+			return agc_passthrough(in_near, num_bands, samples, out, saturation_warning);
+		}
+		if (st->mode == 4) {
+			/* only the peak and position are reset per call */
+			st->block_peak = 0;
+			st->sub_pos = 0;
+		}
 	}
-	return agc_run(st, in_near, num_bands, samples, out, saturation_warning);
+	return agc_core_process_adaptive(st, in_near, num_bands, samples, out, in_mic_level,
+					 out_mic_level, saturation_warning);
 }
 
 void agc_core_free(struct modern_agc *st)

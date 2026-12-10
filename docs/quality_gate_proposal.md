@@ -815,6 +815,13 @@ Q6 reads against these figures (the rule's "245 760 B" is replaced by the measur
 4. **Structure (checked by reading, reported):** every core entry point takes the sample rate as an argument (or a config struct that holds it); no core function reads a global default rate; each v1 wrapper contains only argument translation, state-pointer overlay and the legacy defaults (for example the 16 kHz and 300 Hz HPF design, which stay in the wrapper).
 Any difference found by (1) is a defect of the refactor, not an accepted change: fix it, or revert the step. The result is written under this heading, with the baseline and candidate shas.
 
+### 3s result (2026-12-10; baseline `2c239bf`, candidate `14a1ccf`, built by `tools/gate/build_mips.sh`; no audio data used)
+1. **Bit identity: PASS.** `tests/v1_golden.c`, 51 rows: baseline and candidate tables identical on the host (x86-64) and under `qemu-mipsel -cpu XBurstR2`; the host and MIPS tables are also identical to each other.
+2. **ABI exact: PASS.** `scripts/check_abi.sh` passes; the exported symbol set (`nm -D --defined-only`) is identical to the baseline on host and MIPS builds.
+3. **Existing rows: PASS.** `make test`, `make test-asan`, `make test-mips` pass. Footprint (`footprint.py`): `.text` 45 727 -> 45 951 B (+224 B, +0.49 %, inside the 256 B allowance); data+bss 180 -> 176 B; heap unchanged (NS 7 756, AGC 84, AEC 244 648 / 245 772 B); AEC `process` stack 5 176 -> 5 216 B (+40 B; not a §3s row, reported). Cycles (`cycles.py`, P3 deterministic): AEC 16 / 8 kHz -0.14 % / -0.18 %; NS, AGC, HPF +0.00 % (all inside 1 %).
+4. **Structure: PASS after one correction.** The first cut kept the AEC core on whole 10 ms frames; the maintainer asked that the AEC observe the ABI rule, so `aec_core_process` now takes one chunk of 1-2048 samples and the 10 ms framing and byte-count handling live in the v1 wrapper. Remaining honest limits: the AEC core's internal block (64 or 128 samples) and its start-up silence depend on the chunk length, and `samples_10ms` stays in the AEC state as a rate-derived constant for the delay search; DRC and DRC+EQ cores process one 10 ms frame of the state's `frame_size` (`drc_eq_core_process`), a convention of that API that v2 does not need to expose.
+Side effect: the Makefile `SWEEP_SRC` now links all sources (the v1 wrappers reference every core).
+
 ## 4. Report-only (never blocking)
 Per-file pass counts at −0.05, ViSQOL deltas and whether the metrics agree,
 the unprocessed (raw) column, policy 2 results, and the echo rows' chain scores.

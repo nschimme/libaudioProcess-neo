@@ -37,6 +37,7 @@
 #define AEC_NUM_PARTITIONS  32
 #define AEC_MAX_DELAY_SAMP  4800                       /* Up to 100ms at 48kHz */
 #define AEC_FIFO_SIZE       4096
+#define AEC_MAX_CHUNK       2048 /* largest chunk per aec_core_process call (FIFO headroom for one block) */
 #define AEC_LAG_RING        128
 #define AEC_LAG_BANDS      8                       /* Ample headroom for framing */
 #ifndef AEC_TRACK_PEAKY
@@ -1350,10 +1351,10 @@ int aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
 	if (!st || !far || !near)
 		return -1;
 
-	const int samples_10ms = st->samples_10ms;
-	if (samples_10ms <= 0)
+	/* One chunk of any length that fits the FIFOs (the v1 wrapper passes 10 ms). */
+	const int chunk = num_samples;
+	if (chunk <= 0 || chunk > AEC_MAX_CHUNK)
 		return -1;
-	const int num_frames = num_samples / samples_10ms;
 	const int L = st->block_len;
 
 	const float far_gain = st->far_gain;
@@ -1361,9 +1362,9 @@ int aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
 	const int16_t *far_ptr = far;
 	int16_t *near_ptr = near;
 
-	for (int frm = 0; frm < num_frames; frm++) {
+	{
 		/* Far-end delay compensation (configured plus tracked) in a ring buffer */
-		for (int i = 0; i < samples_10ms; i++) {
+		for (int i = 0; i < chunk; i++) {
 			st->far_delay_buf[st->delay_idx] = (float)far_ptr[i] * far_gain;
 			int rd = st->delay_idx - st->delay_samples;
 			if (rd < 0)
@@ -1373,7 +1374,7 @@ int aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
 				st->delay_idx = 0;
 		}
 
-		for (int i = 0; i < samples_10ms; i++) {
+		for (int i = 0; i < chunk; i++) {
 			st->near_fifo[st->near_avail++] = (float)near_ptr[i] * near_gain;
 		}
 
@@ -1399,23 +1400,21 @@ int aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
 			}
 		}
 
-		if (st->out_avail >= samples_10ms) {
-			for (int i = 0; i < samples_10ms; i++) {
+		if (st->out_avail >= chunk) {
+			for (int i = 0; i < chunk; i++) {
 				near_ptr[i] = clamp_i16(st->out_fifo[i]);
 			}
-			st->out_avail -= samples_10ms;
+			st->out_avail -= chunk;
 			if (st->out_avail > 0) {
-				memmove(st->out_fifo, st->out_fifo + samples_10ms, st->out_avail * sizeof(float));
+				memmove(st->out_fifo, st->out_fifo + chunk, st->out_avail * sizeof(float));
 			}
 		} else {
-			memset(near_ptr, 0, samples_10ms * sizeof(int16_t));
+			memset(near_ptr, 0, chunk * sizeof(int16_t));
 		}
 
-		far_ptr += samples_10ms;
-		near_ptr += samples_10ms;
 	}
 
-	return num_frames * samples_10ms;
+	return chunk;
 }
 
 void aec_core_free(struct aec_state *st)

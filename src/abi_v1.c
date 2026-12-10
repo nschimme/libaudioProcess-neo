@@ -51,8 +51,11 @@ int audio_process_aec_process(struct aec_handle *h, struct aec_frame *f)
 	if (bytes_per_10ms == 0)
 		return -1;
 
+	/* the vendor shape: whole 10 ms frames, the rest of num_bytes is ignored */
 	int num_frames = f->num_bytes / bytes_per_10ms;
-	aec_core_process(h->aec, f->far, f->near, num_frames * (h->sample_rate / 100));
+	int n10 = h->sample_rate / 100;
+	for (int i = 0; i < num_frames; i++)
+		aec_core_process(h->aec, f->far + i * n10, f->near + i * n10, n10);
 	return 0;
 }
 

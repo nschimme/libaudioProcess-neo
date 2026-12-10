@@ -56,9 +56,10 @@ struct hd_state *hs_core_create(int sample_rate);
 void hs_core_process(struct hd_state *s, int16_t *data, int num_samples);
 void hs_core_free(struct hd_state *s);
 
-/* AEC: processes whole 10 ms frames (the remainder of num_samples is left
- * untouched); far and near have the same length. Returns the number of
- * samples processed. */
+/* AEC: processes one chunk of num_samples (1..2048) of far and near in place
+ * of near. The output is delayed by the block length (output is zero until a
+ * chunk's worth is ready), so the chunk length sets the start-up silence.
+ * Returns num_samples, or -1. */
 struct aec_state *aec_core_create(int sample_rate, const struct aec_config *cfg);
 int  aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
 		      int num_samples);

@@ -25,6 +25,8 @@ struct drc_eq_state;
 
 /* HPF: second-order Butterworth, designed for the given rate and cutoff. */
 void hpf_core_design(struct biquad *bq, int sample_rate, int cutoff_hz);
+/* The default cutoff for a stream (gate 3n): 80 Hz, at most rate/4. */
+int  hpf_core_default_cutoff(int sample_rate);
 void hpf_core_process(struct biquad *bq, int16_t *data, int num_samples);
 
 /* LPF: first-order IIR, Q8 coefficient. Returns alpha (0-256). */
@@ -39,7 +41,7 @@ void ns_core_process(struct modern_ns_state *st, const float *const *in_bands,
 		     int num_bands, float *const *out_bands);
 void ns_core_free(struct modern_ns_state *st);
 
-/* AGC */
+/* AGC: mode 0 passthrough, 1-3 adaptive, 4 fixed gain of compressionGaindB (gate 3o, 3t); others adaptive. */
 struct modern_agc *agc_core_create(int sample_rate, int min_level, int max_level,
 				   int mode, WebRtcAgcConfig config);
 int  agc_core_configure(struct modern_agc *st, int min_level, int max_level,

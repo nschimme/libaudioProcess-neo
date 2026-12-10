@@ -10,6 +10,7 @@
 
 #include "audio_process.h"
 #include "audio_process_internal.h"
+#include "core.h"
 #include "util.h"
 #include "biquad.h"
 #include "drc_eq_internal.h"
@@ -1603,7 +1604,7 @@ struct quality_gate_entry {
 	char status[16];
 };
 
-static struct quality_gate_entry q_entries[16];
+static struct quality_gate_entry q_entries[32];
 static int q_num_entries = 0;
 
 static void record_quality_gate(const char *mod, const char *metric, const char *target, const char *measured, const char *status)
@@ -1618,6 +1619,135 @@ static void record_quality_gate(const char *mod, const char *metric, const char 
 	snprintf(q_entries[q_num_entries].measured, sizeof(q_entries[q_num_entries].measured), "%s", measured);
 	snprintf(q_entries[q_num_entries].status, sizeof(q_entries[q_num_entries].status), "%s", status);
 	q_num_entries++;
+}
+
+/* Gate 3t rows 2 and 3: AGC modes and the stream-rate HPF in the core (v2 only; v1 ignores the mode) */
+static void agc_core_run(struct modern_agc *a, const int16_t *in, int16_t *out, size_t n, int rate)
+{
+	size_t blk = (size_t)rate / 100;
+	for (size_t i = 0; i + blk <= n; i += blk) {
+		const int16_t *ip[1] = { in + i };
+		int16_t *op[1] = { out + i };
+		int32_t lvl = 127;
+		uint8_t sat = 0;
+		ASSERT_TRUE(agc_core_process(a, ip, 1, blk, op, 127, &lvl, &sat) == 0, "core process");
+	}
+}
+
+static double agc_rms_db(const int16_t *x, size_t n)
+{
+	double s = 0;
+	for (size_t i = 0; i < n; i++) s += (double)x[i] * x[i];
+	return 10.0 * log10(s / n + 1e-9);
+}
+
+static void test_agc_core_modes(void)
+{
+	printf("Running test_agc_core_modes...\n");
+	static const int rates[] = {8000, 16000, 48000};
+	for (int r = 0; r < 3; r++) {
+		int rate = rates[r];
+		size_t n = (size_t)rate * 6;
+		int16_t *x = malloc(n * 2), *a = malloc(n * 2), *b = malloc(n * 2);
+		uint32_t seed = 7;
+		/* 0-2 s: -40 dBFS tone, 2-3 s: -10 dBFS burst, 3-6 s: -40 dBFS tone with noise */
+		for (size_t i = 0; i < n; i++) {
+			double t = (double)i / rate, amp = (t >= 2 && t < 3) ? 32768 * 0.316 * 1.414 : 32768 * 0.01 * 1.414;
+			seed = seed * 1664525u + 1013904223u;
+			x[i] = (int16_t)lrint(amp * sin(2 * M_PI * 440 * t) + ((int)(seed >> 24) - 128) * 0.1);
+		}
+		WebRtcAgcConfig c9 = { 10, 9, 1 }, c0 = { 10, 0, 1 }, c12 = { 10, 12, 1 };
+		struct modern_agc *g = agc_core_create(rate, 0, 255, 2, c9);
+		agc_core_run(g, x, a, n, rate); agc_core_free(g);
+		ASSERT_TRUE(memcmp(a, x, n * 2) != 0, "mode 2 does something");
+		static const int same[] = {1, 3, 7, -1};
+		for (int k = 0; k < 4; k++) {
+			g = agc_core_create(rate, 0, 255, same[k], c9);
+			agc_core_run(g, x, b, n, rate); agc_core_free(g);
+			ASSERT_TRUE(!memcmp(a, b, n * 2), "modes 1, 3 and out-of-range equal mode 2");
+		}
+		g = agc_core_create(rate, 0, 255, 0, c9);
+		agc_core_run(g, x, b, n, rate); agc_core_free(g);
+		ASSERT_TRUE(!memcmp(x, b, n * 2), "mode 0 returns the input");
+		g = agc_core_create(rate, 0, 255, 4, c0);
+		agc_core_run(g, x, b, n, rate); agc_core_free(g);
+		ASSERT_TRUE(!memcmp(x, b, (size_t)rate * 2 * 2), "mode 4 at 0 dB leaves the quiet tone unchanged");
+		g = agc_core_create(rate, 0, 255, 4, c12);
+		agc_core_run(g, x, b, n, rate); agc_core_free(g);
+		size_t b30 = (size_t)rate / 100 * 3, rs = (size_t)rate;
+		double d0 = agc_rms_db(b, b30) - agc_rms_db(x, b30);
+		double d1 = agc_rms_db(b + rs * 4, rs) - agc_rms_db(x + rs * 4, rs);
+		printf("  %5d Hz mode 4 at 12 dB: first blocks %+.3f dB, after the burst %+.3f dB\n", rate, d0, d1);
+		ASSERT_TRUE(fabs(d0 - 12.0) < 0.05 && fabs(d1 - 12.0) < 0.05, "mode 4 is a constant +12 dB");
+		/* reconfiguring a running mode-2 core to 4 sets the fixed gain at once */
+		g = agc_core_create(rate, 0, 255, 2, c12);
+		agc_core_configure(g, 0, 255, 4, rate, c12);
+		agc_core_run(g, x, b, n, rate); agc_core_free(g);
+		d0 = agc_rms_db(b, b30) - agc_rms_db(x, b30);
+		ASSERT_TRUE(fabs(d0 - 12.0) < 0.05, "configure to mode 4 applies the fixed gain");
+		free(x); free(a); free(b);
+	}
+	printf("  -> PASS\n");
+}
+
+static double hpf_gain(const struct biquad *q, double w)
+{
+	double c1 = cos(w), s1 = sin(w), c2 = cos(2 * w), s2 = sin(2 * w);
+	double nr = q->b0 + q->b1 * c1 + q->b2 * c2, ni = -(q->b1 * s1 + q->b2 * s2);
+	double dr = 1 + q->a1 * c1 + q->a2 * c2, di = -(q->a1 * s1 + q->a2 * s2);
+	return sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+}
+
+static void test_hpf_core(void)
+{
+	printf("Running test_hpf_core...\n");
+	static const int rates[] = {8000, 16000, 32000, 48000};
+	for (int r = 0; r < 4; r++) {
+		int fs = rates[r], fc = hpf_core_default_cutoff(fs);
+		ASSERT_TRUE(fc == 80, "default cutoff is 80 Hz at these rates");
+		struct biquad q;
+		hpf_core_design(&q, fs, fc);
+		double lo = 1e-4, hi = M_PI / 2;   /* gain rises with frequency: bisect for -3.01 dB */
+		for (int i = 0; i < 60; i++) {
+			double mid = 0.5 * (lo + hi);
+			if (hpf_gain(&q, mid) < 0.7071) lo = mid; else hi = mid;
+		}
+		double f3 = 0.5 * (lo + hi) * fs / (2 * M_PI);
+		printf("  %5d Hz: -3 dB point %.2f Hz (default %d Hz)\n", fs, f3, fc);
+		ASSERT_TRUE(fabs(f3 / fc - 1.0) < 0.02, "-3 dB point within 2 % of the default");
+	}
+	ASSERT_TRUE(hpf_core_default_cutoff(200) == 50, "cutoff capped at rate/4");
+	/* OpenIMP's setup (openimp_fx_hpf_setup: the angle in float, sin and cos in double, then float) on a 1 s tone,
+	 * 100 Hz and 1 kHz at 16 kHz, equals the core filter within 1 LSB */
+	{
+		float w0 = 2.0f * 3.14159265358979323846f * 80.0f / 16000.0f;
+		float cw = (float)cos((double)w0), alpha = (float)sin((double)w0) / (2.0f * 0.7071f);
+		float a0 = 1.0f / (1.0f + alpha);
+		struct biquad o, c;
+		o.b0 = ((1.0f + cw) / 2.0f) * a0; o.b1 = -(1.0f + cw) * a0; o.b2 = o.b0;
+		o.a1 = (-2.0f * cw) * a0; o.a2 = (1.0f - alpha) * a0; o.z1 = o.z2 = 0.0f;
+		hpf_core_design(&c, 16000, 80);
+		static int16_t t1[16000], t2[16000];
+		for (int f = 0; f < 2; f++) {
+			double hz = f ? 1000.0 : 100.0;
+			for (int i = 0; i < 16000; i++) t1[i] = t2[i] = (int16_t)(8000.0 * sin(2.0 * M_PI * hz * i / 16000.0));
+			o.z1 = o.z2 = c.z1 = c.z2 = 0.0f;
+			hpf_core_process(&o, t1, 16000); hpf_core_process(&c, t2, 16000);
+			int worst = 0;
+			for (int i = 0; i < 16000; i++) { int d = abs(t1[i] - t2[i]); if (d > worst) worst = d; }
+			ASSERT_TRUE(worst <= 1, "core HPF equals OpenIMP's design within 1 LSB");
+		}
+	}
+	/* the v1 design (300 Hz at 16 kHz) through the core equals what v1 runs */
+	int16_t state[16] = {0};
+	int16_t buf[64] = {0};
+	buf[0] = 1000;
+	audio_process_hpf_create(state, state + 8, 0, 0, 8, 8);
+	audio_process_hpf_process(state, buf, 64);
+	struct biquad q;
+	hpf_core_design(&q, 16000, 300);
+	ASSERT_TRUE(!memcmp(&q, state, 5 * sizeof(float)), "v1 design equals the core design at 300 Hz / 16 kHz");
+	printf("  -> PASS\n");
 }
 
 int main(void)
@@ -1656,6 +1786,12 @@ int main(void)
 
 	test_agc_regressions();
 	record_quality_gate("AGC", "Peak lock within 0.5 dB, no rail samples, call-size independent", "Per section 4.2 and 4.8", "Met", "PASS");
+
+	test_agc_core_modes();
+	record_quality_gate("AGC", "Core modes 0-4 (gate 3t)", "Per 3o/3t rows", "Met", "PASS");
+
+	test_hpf_core();
+	record_quality_gate("HPF", "Core default 80 Hz at stream rate (gate 3t)", "-3 dB within 2 %", "Met", "PASS");
 
 	test_ns_guardrails();
 	record_quality_gate("NS", "Stationary Noise Attenuation", "> 5.0 dB", "6.8--18.8 dB", "PASS");

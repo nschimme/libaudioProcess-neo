@@ -125,6 +125,26 @@ static void agc_reset(struct modern_agc *st)
 	st->sub_pos = 0;
 }
 
+/* modes (gate 3o + amendment 1, 3t): 0 unchanged (passthrough); 1, 2 and 3 the adaptive path; 4 a constant gain
+ * of compressionGaindB; anything else 2. The v1 wrapper always passes 2. */
+static int agc_mode_norm(int mode)
+{
+	return (mode == 0 || mode == 4) ? mode : 2;
+}
+
+/* mode 4: the gain is the configured compression gain (at most 48 dB), constant, no ramp */
+static void agc_fixed_gain(struct modern_agc *st)
+{
+	int64_t g = (int64_t)st->max_gain_q16 << 6;   /* Q16 -> Q22 */
+
+	if (g > ((int64_t)1 << 30))
+		g = (int64_t)1 << 30;
+	st->gain = (int32_t)g;
+	st->gain_goal = (int32_t)(g >> 6);
+	st->gain_step = 0;
+	st->pause = st->pause_applied = 1 << 16;
+}
+
 struct modern_agc *agc_core_create(int sample_rate, int min_level, int max_level,
 				   int mode, WebRtcAgcConfig config)
 {
@@ -134,11 +154,13 @@ struct modern_agc *agc_core_create(int sample_rate, int min_level, int max_level
 
 	st->min_level = min_level;
 	st->max_level = max_level;
-	st->mode = mode;
+	st->mode = agc_mode_norm(mode);
 	st->sample_rate = sample_rate;
 	st->config = config;
 	agc_params(st);
 	agc_reset(st);
+	if (st->mode == 4)
+		agc_fixed_gain(st);
 
 	return st;
 }
@@ -154,7 +176,7 @@ int agc_core_configure(struct modern_agc *st, int min_level, int max_level,
 
 	st->min_level = min_level;
 	st->max_level = max_level;
-	st->mode = mode;
+	st->mode = agc_mode_norm(mode);
 	st->sample_rate = rate;
 	st->config = config;
 
@@ -174,6 +196,8 @@ int agc_core_configure(struct modern_agc *st, int min_level, int max_level,
 	agc_params(st);
 	if (rate_changed)
 		agc_reset(st);
+	if (st->mode == 4)
+		agc_fixed_gain(st);
 	return 0;
 }
 
@@ -278,6 +302,15 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 	if (out_mic_level)
 		*out_mic_level = in_mic_level;
 
+	if (st->mode == 0) {
+		for (size_t b = 0; b < num_bands; b++)
+			if (out[b] != in_near[b])
+				memmove(out[b], in_near[b], samples * sizeof(int16_t));
+		if (saturation_warning)
+			*saturation_warning = 0;
+		return 0;
+	}
+
 	const int limiter_on = st->config.limiterEnable;
 	uint8_t saturated = 0;
 
@@ -362,8 +395,14 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 		}
 
 		pos += run;
-		if (st->sub_pos == st->sub_len)
-			agc_block_update(st);
+		if (st->sub_pos == st->sub_len) {
+			if (st->mode == 4) {   /* fixed gain: no adaptation */
+				st->sub_pos = 0;
+				st->block_peak = 0;
+			} else {
+				agc_block_update(st);
+			}
+		}
 	}
 
 	if (saturation_warning)

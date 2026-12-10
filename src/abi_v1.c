@@ -82,7 +82,8 @@ int audio_process_agc_set_config(void *agc, int min_level, int max_level,
 				 int mode, int sample_rate,
 				 WebRtcAgcConfig config)
 {
-	return agc_core_configure(agc, min_level, max_level, mode,
+	(void)mode; /* v1 ignores the vendor mode (§4.6 item 24): the adaptive path always runs */
+	return agc_core_configure(agc, min_level, max_level, V1_AGC_MODE_DEFAULT,
 				  sample_rate > 0 ? sample_rate : 16000, config);
 }
 

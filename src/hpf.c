@@ -25,6 +25,11 @@ void hpf_core_design(struct biquad *bq, int sample_rate, int cutoff_hz)
 	bq->z2 = 0.0f;
 }
 
+int hpf_core_default_cutoff(int sample_rate)
+{
+	return 80 < sample_rate / 4 ? 80 : sample_rate / 4;
+}
+
 void hpf_core_process(struct biquad *bq, int16_t *data, int num_samples)
 {
 	biquad_process_block_i16(bq, data, data, num_samples);

@@ -305,7 +305,8 @@ int agc_passthrough(const int16_t *const *in_near, size_t num_bands, size_t samp
 	return 0;
 }
 
-static int agc_run(struct modern_agc *st, const int16_t *const *in_near,
+static inline __attribute__((always_inline))
+int agc_run(struct modern_agc *st, const int16_t *const *in_near,
 		   size_t num_bands, size_t samples, int16_t *const *out,
 		   uint8_t *saturation_warning)
 {

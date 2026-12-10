@@ -7,6 +7,7 @@
 
 #include "audio_process.h"
 #include "audio_process_internal.h"
+#include "core.h"
 #include "config.h"
 #include "fft.h"
 #include "util.h"
@@ -1252,26 +1253,12 @@ static void pbfdaf_process_block(struct aec_state *st,
 #endif
 }
 
-void *audio_process_aec_create(int sample_rate, const char *profile_path)
+struct aec_state *aec_core_create(int sample_rate, const struct aec_config *cfgp)
 {
-	struct aec_handle *h = calloc(1, sizeof(*h));
-	if (!h)
-		return NULL;
-
-	h->magic = AEC_MAGIC;
-	h->sample_rate = sample_rate;
-
-	struct aec_config cfg;
-	config_load(profile_path, &cfg);
-
-	h->far_gain = cfg.far_gain;
-	h->near_gain = cfg.near_gain;
-
+	const struct aec_config cfg = *cfgp;
 	struct aec_state *st = calloc(1, sizeof(*st));
-	if (!st) {
-		free(h);
+	if (!st)
 		return NULL;
-	}
 
 	if (sample_rate <= 16000) {
 		st->block_len = 64;
@@ -1354,28 +1341,25 @@ void *audio_process_aec_create(int sample_rate, const char *profile_path)
 	}
 #endif
 
-	h->aec = st;
-	return h;
+	return st;
 }
 
-int audio_process_aec_process(struct aec_handle *h, struct aec_frame *f)
+int aec_core_process(struct aec_state *st, const int16_t *far, int16_t *near,
+		     int num_samples)
 {
-	if (!h || h->magic != AEC_MAGIC || !f || !h->aec)
+	if (!st || !far || !near)
 		return -1;
 
-	int bytes_per_10ms = (h->sample_rate * 2) / 100;
-	if (bytes_per_10ms == 0)
+	const int samples_10ms = st->samples_10ms;
+	if (samples_10ms <= 0)
 		return -1;
+	const int num_frames = num_samples / samples_10ms;
+	const int L = st->block_len;
 
-	struct aec_state *st = (struct aec_state *)h->aec;
-	int num_frames = f->num_bytes / bytes_per_10ms;
-	int samples_10ms = h->sample_rate / 100;
-	int L = st->block_len;
-
-	const float far_gain = h->far_gain;
-	const float near_gain = h->near_gain;
-	const int16_t *far_ptr = f->far;
-	int16_t *near_ptr = f->near;
+	const float far_gain = st->far_gain;
+	const float near_gain = st->near_gain;
+	const int16_t *far_ptr = far;
+	int16_t *near_ptr = near;
 
 	for (int frm = 0; frm < num_frames; frm++) {
 		/* Far-end delay compensation (configured plus tracked) in a ring buffer */
@@ -1431,24 +1415,18 @@ int audio_process_aec_process(struct aec_handle *h, struct aec_frame *f)
 		near_ptr += samples_10ms;
 	}
 
-	return 0;
+	return num_frames * samples_10ms;
 }
 
-int audio_process_aec_free(struct aec_handle *h)
+void aec_core_free(struct aec_state *st)
 {
-	if (!h || h->magic != AEC_MAGIC)
-		return -1;
-
-	if (h->aec) {
+	if (!st)
+		return;
 #ifdef AEC_DIAG
-		if (((struct aec_state *)h->aec)->dg)
-			fclose(((struct aec_state *)h->aec)->dg);
-		if (((struct aec_state *)h->aec)->dg2)
-			fclose(((struct aec_state *)h->aec)->dg2);
+	if (st->dg)
+		fclose(st->dg);
+	if (st->dg2)
+		fclose(st->dg2);
 #endif
-		free(h->aec);
-		h->aec = NULL;
-	}
-	free(h);
-	return 0;
+	free(st);
 }

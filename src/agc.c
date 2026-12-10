@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdint.h>
 #include "audio_process.h"
+#include "core.h"
 #include "util.h"
 
 #define kAgcModeAdaptiveDigital 2
@@ -124,34 +125,31 @@ static void agc_reset(struct modern_agc *st)
 	st->sub_pos = 0;
 }
 
-void *audio_process_agc_create(void)
+struct modern_agc *agc_core_create(int sample_rate, int min_level, int max_level,
+				   int mode, WebRtcAgcConfig config)
 {
 	struct modern_agc *st = calloc(1, sizeof(*st));
 	if (!st)
 		return NULL;
 
-	st->min_level = 0;
-	st->max_level = 255;
-	st->mode = kAgcModeAdaptiveDigital;
-	st->sample_rate = 16000;
-	st->config.targetLevelDbfs = 3;   /* -3 dBov */
-	st->config.compressionGaindB = 9; /* 9 dB boost */
-	st->config.limiterEnable = 1;     /* Limiter ON */
+	st->min_level = min_level;
+	st->max_level = max_level;
+	st->mode = mode;
+	st->sample_rate = sample_rate;
+	st->config = config;
 	agc_params(st);
 	agc_reset(st);
 
 	return st;
 }
 
-int audio_process_agc_set_config(void *agc, int min_level, int max_level,
-				 int mode, int sample_rate,
-				 WebRtcAgcConfig config)
+int agc_core_configure(struct modern_agc *st, int min_level, int max_level,
+		       int mode, int sample_rate, WebRtcAgcConfig config)
 {
-	struct modern_agc *st = (struct modern_agc *)agc;
 	if (!st)
 		return -1;
 
-	int rate = sample_rate > 0 ? sample_rate : 16000;
+	int rate = sample_rate;
 	int rate_changed = rate != st->sample_rate;
 
 	st->min_level = min_level;
@@ -179,9 +177,8 @@ int audio_process_agc_set_config(void *agc, int min_level, int max_level,
 	return 0;
 }
 
-void audio_process_agc_get_config(void *agc, WebRtcAgcConfig *out)
+void agc_core_get_config(const struct modern_agc *st, WebRtcAgcConfig *out)
 {
-	struct modern_agc *st = (struct modern_agc *)agc;
 	if (st && out)
 		*out = st->config;
 }
@@ -270,14 +267,11 @@ static void agc_block_update(struct modern_agc *st)
 	st->pause_applied = st->pause;
 }
 
-int audio_process_agc_process(void *agc, const int16_t *const *in_near,
-			      size_t num_bands, size_t samples,
-			      int16_t *const *out, int32_t in_mic_level,
-			      int32_t *out_mic_level, int16_t echo,
-			      uint8_t *saturation_warning)
+int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
+		      size_t num_bands, size_t samples, int16_t *const *out,
+		      int32_t in_mic_level, int32_t *out_mic_level,
+		      uint8_t *saturation_warning)
 {
-	(void)echo;
-	struct modern_agc *st = (struct modern_agc *)agc;
 	if (!st || !in_near || !*in_near || !out || !*out || samples == 0)
 		return -1;
 
@@ -378,12 +372,9 @@ int audio_process_agc_process(void *agc, const int16_t *const *in_near,
 	return 0;
 }
 
-int audio_process_agc_free(void *agc)
+void agc_core_free(struct modern_agc *st)
 {
-	if (!agc)
-		return -1;
-	free(agc);
-	return 0;
+	free(st);
 }
 
 /*
@@ -391,12 +382,13 @@ int audio_process_agc_free(void *agc)
  */
 void *WebRtcAgc_Create(void)
 {
-	return audio_process_agc_create();
+	return agc_core_create(16000, 0, 255, kAgcModeAdaptiveDigital,
+			       (WebRtcAgcConfig){ 3, 9, 1 });
 }
 
 void WebRtcAgc_Free(void *agcInst)
 {
-	audio_process_agc_free(agcInst);
+	agc_core_free(agcInst);
 }
 
 int WebRtcAgc_Init(void *agcInst, int32_t minLevel, int32_t maxLevel,
@@ -405,7 +397,7 @@ int WebRtcAgc_Init(void *agcInst, int32_t minLevel, int32_t maxLevel,
 	struct modern_agc *st = (struct modern_agc *)agcInst;
 	if (!st)
 		return -1;
-	return audio_process_agc_set_config(st, minLevel, maxLevel, agcMode, (int)fs, st->config);
+	return agc_core_configure(st, minLevel, maxLevel, agcMode, fs > 0 ? (int)fs : 16000, st->config);
 }
 
 int WebRtcAgc_set_config(void *agcInst, WebRtcAgcConfig config)
@@ -413,7 +405,7 @@ int WebRtcAgc_set_config(void *agcInst, WebRtcAgcConfig config)
 	struct modern_agc *st = (struct modern_agc *)agcInst;
 	if (!st)
 		return -1;
-	return audio_process_agc_set_config(st, st->min_level, st->max_level, st->mode, st->sample_rate, config);
+	return agc_core_configure(st, st->min_level, st->max_level, st->mode, st->sample_rate, config);
 }
 
 int WebRtcAgc_get_config(void *agcInst, WebRtcAgcConfig *config)
@@ -421,7 +413,7 @@ int WebRtcAgc_get_config(void *agcInst, WebRtcAgcConfig *config)
 	struct modern_agc *st = (struct modern_agc *)agcInst;
 	if (!st || !config)
 		return -1;
-	audio_process_agc_get_config(st, config);
+	agc_core_get_config(st, config);
 	return 0;
 }
 
@@ -431,8 +423,9 @@ int WebRtcAgc_Process(void *agcInst, const int16_t *const *inNear,
 		      int32_t *outMicLevel, int16_t echo,
 		      uint8_t *saturationWarning)
 {
-	return audio_process_agc_process(agcInst, inNear, num_bands, samples, out,
-					 inMicLevel, outMicLevel, echo, saturationWarning);
+	(void)echo;
+	return agc_core_process(agcInst, inNear, num_bands, samples, out,
+				inMicLevel, outMicLevel, saturationWarning);
 }
 
 int WebRtcAgc_AddMic(void *state, int16_t *const *in_mic, size_t num_bands, size_t samples)

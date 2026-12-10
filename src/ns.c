@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "audio_process.h"
+#include "core.h"
 #include "fft.h"
 #include "util.h"
 
@@ -94,13 +95,13 @@ static void ns_init_window(struct modern_ns_state *st)
 	}
 }
 
-void *audio_process_ns_create(void)
+struct modern_ns_state *ns_core_create(int sample_rate, int policy)
 {
 	struct modern_ns_state *st = calloc(1, sizeof(*st));
 	if (!st)
 		return NULL;
 
-	audio_process_ns_set_config(st, 16000, 2);
+	ns_core_configure(st, sample_rate, policy);
 	return st;
 }
 
@@ -181,9 +182,8 @@ static void ns_setup(struct modern_ns_state *st, int frame_size)
 	st->hb_gain = 1.0f;
 }
 
-int audio_process_ns_set_config(void *ns, int sample_rate, int policy)
+int ns_core_configure(struct modern_ns_state *st, int sample_rate, int policy)
 {
-	struct modern_ns_state *st = (struct modern_ns_state *)ns;
 	if (!st)
 		return -1;
 
@@ -202,14 +202,9 @@ int audio_process_ns_set_config(void *ns, int sample_rate, int policy)
 	return 0;
 }
 
-void audio_process_ns_get_config(void)
+void ns_core_process(struct modern_ns_state *st, const float *const *in_bands,
+		     int num_bands, float *const *out_bands)
 {
-}
-
-void audio_process_ns_process(void *ns, const float *const *in_bands,
-			      int num_bands, float *const *out_bands)
-{
-	struct modern_ns_state *st = (struct modern_ns_state *)ns;
 	if (!st || !in_bands || !*in_bands || !out_bands || !*out_bands || !num_bands)
 		return;
 
@@ -503,12 +498,9 @@ int ns_test_state(void *ns, const float **noise, const float **smooth, const flo
 }
 #endif
 
-int audio_process_ns_free(void *ns)
+void ns_core_free(struct modern_ns_state *st)
 {
-	if (!ns)
-		return -1;
-	free(ns);
-	return 0;
+	free(st);
 }
 
 /*
@@ -516,17 +508,17 @@ int audio_process_ns_free(void *ns)
  */
 void *WebRtcNs_Create(void)
 {
-	return audio_process_ns_create();
+	return ns_core_create(16000, 2);
 }
 
 void WebRtcNs_Free(void *handle)
 {
-	audio_process_ns_free(handle);
+	ns_core_free(handle);
 }
 
 int WebRtcNs_Init(void *handle, uint32_t fs)
 {
-	return audio_process_ns_set_config(handle, (int)fs, 2);
+	return ns_core_configure(handle, (int)fs, 2);
 }
 
 int WebRtcNs_set_policy(void *handle, int mode)
@@ -534,7 +526,7 @@ int WebRtcNs_set_policy(void *handle, int mode)
 	struct modern_ns_state *st = (struct modern_ns_state *)handle;
 	if (!st)
 		return -1;
-	return audio_process_ns_set_config(handle, st->sample_rate, mode);
+	return ns_core_configure(handle, st->sample_rate, mode);
 }
 
 void WebRtcNs_Analyze(void *handle, const float *spframe)
@@ -546,5 +538,5 @@ void WebRtcNs_Analyze(void *handle, const float *spframe)
 void WebRtcNs_Process(void *handle, const float *const *spframe,
 		      size_t num_bands, float *const *outframe)
 {
-	audio_process_ns_process(handle, spframe, (int)num_bands, outframe);
+	ns_core_process(handle, spframe, (int)num_bands, outframe);
 }

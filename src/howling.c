@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "audio_process.h"
+#include "core.h"
 #include "biquad.h"
 #include "fft.h"
 
@@ -170,15 +171,13 @@ static void hd_update_notches(struct hd_state *s)
 				    (float)new_bins[i] * bin_hz, 0.5f);
 }
 
-void *audio_process_hs_create(int sample_rate, int frame_size)
+struct hd_state *hs_core_create(int sample_rate)
 {
-	(void)frame_size;
-
 	struct hd_state *s = calloc(1, sizeof(*s));
 	if (!s)
 		return NULL;
 
-	s->sample_rate = sample_rate > 0 ? sample_rate : 8000;
+	s->sample_rate = sample_rate;
 	s->ptpr_thr = 30.0f;
 	s->papr_thr = 15.0f;
 	s->pnpr_thr = 10.0f;
@@ -215,33 +214,16 @@ static void hd_filter(struct hd_state *s, int16_t *buf, int pos, int n)
 }
 
 /*
- * Two call shapes are accepted (see docs, section 4.6):
- *  - vendor libimp: hs_process(handle, buf, buf, num_bytes): the same pointer
- *    twice (in place) and a byte count;
- *  - this library's and openimp's original shape: hs_process(handle, data,
- *    num_samples), where the third argument is a sample count of any size.
- * The vendor call is recognised by pointer equality, which holds wherever the
- * buffer lives (on MIPS32 a heap buffer can sit below 16 MB, and a count can
- * be large, so no size threshold can tell the shapes apart). Every other call
- * is the sample-count shape.
+ * The two vendor call shapes (see docs, section 4.6) are told apart by the v1
+ * wrapper in abi_v1.c; the core takes a sample count.
  *
  * Any length is processed: samples are filtered as they arrive, the
  * 128-sample analysis block fills across calls, and the notches found from a
  * completed block apply from the next sample on.
  */
-void audio_process_hs_process(void *handle, int16_t *data, uintptr_t arg2,
-			      uintptr_t arg3)
+void hs_core_process(struct hd_state *s, int16_t *data, int n)
 {
-	struct hd_state *s = handle;
-	if (!s || !data)
-		return;
-
-	int n;
-	if (arg2 == (uintptr_t)data)
-		n = (int)(arg3 / sizeof(int16_t));
-	else
-		n = (int)arg2;
-	if (n <= 0)
+	if (!s || !data || n <= 0)
 		return;
 
 	while (n > 0) {
@@ -267,7 +249,7 @@ void audio_process_hs_process(void *handle, int16_t *data, uintptr_t arg2,
 	}
 }
 
-void audio_process_hs_free(void *handle)
+void hs_core_free(struct hd_state *s)
 {
-	free(handle);
+	free(s);
 }

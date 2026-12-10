@@ -24,7 +24,7 @@ SRCDIR  = src
 # Clean-Room C11 Modules
 MOD_SRC = $(addprefix $(SRCDIR)/, \
 	aec.c agc.c ns.c hpf.c lpf.c \
-	howling.c drc.c eq.c drc_eq.c biquad.c config.c fft.c)
+	howling.c drc.c eq.c drc_eq.c biquad.c config.c fft.c abi_v1.c)
 
 ALL_SRC = $(MOD_SRC)
 
@@ -57,7 +57,7 @@ size: $(TARGET)
 	@nm -D --defined-only $(TARGET) | grep -c ' T '
 
 test:
-	gcc -std=c11 -D_GNU_SOURCE -DNS_TEST_HOOKS -O2 -rdynamic -Isrc src/aec.c src/agc.c src/ns.c src/biquad.c src/config.c src/hpf.c src/lpf.c src/drc.c src/eq.c src/drc_eq.c src/howling.c src/fft.c tests/unit_tests.c -ldl -lm -o tests/unit_tests_bin
+	gcc -std=c11 -D_GNU_SOURCE -DNS_TEST_HOOKS -O2 -rdynamic -Isrc src/aec.c src/agc.c src/ns.c src/biquad.c src/config.c src/hpf.c src/lpf.c src/drc.c src/eq.c src/drc_eq.c src/howling.c src/fft.c src/abi_v1.c tests/unit_tests.c -ldl -lm -o tests/unit_tests_bin
 	./tests/unit_tests_bin
 	rm -f tests/unit_tests_bin
 
@@ -76,8 +76,8 @@ eval-quality: process_wav
 # QEMU defaults to the Thingino fork's XBurstR2 model; override with e.g. QEMU="$(PREFIX)/bin/qemu-mipsel -cpu XBurstR2 -L /usr/mipsel-linux-gnu".
 GATE_OUT ?= build/gate
 QEMU ?= qemu-mipsel -cpu XBurstR2 -L /usr/mipsel-linux-gnu
-UNIT_SRC = $(addprefix src/, aec.c agc.c ns.c biquad.c config.c hpf.c lpf.c drc.c eq.c drc_eq.c howling.c fft.c) tests/unit_tests.c
-SWEEP_SRC = $(GATE_DIR)/test/sweep.c src/aec.c src/fft.c src/config.c
+UNIT_SRC = $(addprefix src/, aec.c agc.c ns.c biquad.c config.c hpf.c lpf.c drc.c eq.c drc_eq.c howling.c fft.c abi_v1.c) tests/unit_tests.c
+SWEEP_SRC = $(GATE_DIR)/test/sweep.c src/aec.c src/fft.c src/config.c src/abi_v1.c src/agc.c src/ns.c src/biquad.c src/hpf.c src/lpf.c src/drc.c src/eq.c src/drc_eq.c src/howling.c
 
 test-asan:
 	@mkdir -p $(GATE_OUT)

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "audio_process.h"
+#include "core.h"
 #include "drc_eq_internal.h"
 #include "util.h"
 
@@ -79,38 +80,18 @@ struct drc_eq_state *drc_eq_alloc(int sample_rate)
 	return s;
 }
 
-/* T41 ZRT API */
+/* DRC only (the T41 ZRT export in abi_v1.c is a thin wrapper over these) */
 
-void *audio_process_drc_create(int sample_rate, int channels)
+void drc_core_set(struct drc_eq_state *s, int threshold, int knee, int ratio)
 {
-	(void)channels;
-	struct drc_eq_state *s = drc_eq_alloc(sample_rate);
-	if (s)
-		s->enabled_drc = 1;
-	return s;
-}
-
-int audio_process_drc_set_config(void *handle, int threshold, int knee,
-				 int ratio, int makeup)
-{
-	struct drc_eq_state *s = handle;
-	if (!s)
-		return -1;
-
-	(void)makeup;
 	s->threshold = powf(10.0f, (float)threshold / -20.0f);
 	s->knee = powf(10.0f, (float)knee / -20.0f);
 	if (ratio > 0)
 		s->ratio = 1.0f / (float)ratio;
-	return 0;
 }
 
-void audio_process_drc_process(void *handle, int16_t * __restrict__ data, int num_samples)
+void drc_core_process_i16(struct drc_eq_state *s, int16_t * __restrict__ data, int num_samples)
 {
-	struct drc_eq_state *s = handle;
-	if (!s || !data || num_samples <= 0)
-		return;
-
 	const float inv_scale = 1.0f / 32768.0f;
 	const float attack_coeff = s->attack_coeff;
 	const float release_coeff = s->release_coeff;
@@ -135,9 +116,4 @@ void audio_process_drc_process(void *handle, int16_t * __restrict__ data, int nu
 		}
 	}
 	s->envelope = env;
-}
-
-void audio_process_drc_free(void *handle)
-{
-	free(handle);
 }

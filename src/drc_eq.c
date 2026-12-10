@@ -4,26 +4,17 @@
 #include <stdint.h>
 
 #include "audio_process.h"
+#include "core.h"
 #include "drc_eq_internal.h"
 #include "biquad.h"
 
-/* T32 combined DRC+EQ API -- thin glue over drc.c and eq.c */
+/* T32 combined DRC+EQ core; the export wrappers are in abi_v1.c */
 
-void *audio_process_drc_eq_create(int sample_rate, int channels)
+int drc_eq_core_configure(struct drc_eq_state *s, int drc_threshold,
+			  int drc_knee, int drc_ratio, int eq_num_bands,
+			  const int *eq_freqs, const float *eq_gains,
+			  const int *eq_qs)
 {
-	(void)channels;
-	return drc_eq_alloc(sample_rate);
-}
-
-int audio_process_drc_eq_set_config(void *handle, int drc_threshold,
-				    int drc_knee, int drc_ratio,
-				    int eq_num_bands, int *eq_freqs,
-				    float *eq_gains, int *eq_qs)
-{
-	struct drc_eq_state *s = handle;
-	if (!s)
-		return -1;
-
 	if (drc_threshold >= 0) {
 		s->threshold = powf(10.0f, (float)drc_threshold / -20.0f);
 		s->knee = powf(10.0f, (float)drc_knee / -20.0f);
@@ -48,25 +39,9 @@ int audio_process_drc_eq_set_config(void *handle, int drc_threshold,
 	return 0;
 }
 
-int audio_process_drc_eq_enable(void *handle, int drc_enable, int eq_enable)
+/* One frame of s->frame_size samples (10 ms); src may equal dst. */
+void drc_eq_core_process(struct drc_eq_state *s, const float *src, float *dst)
 {
-	struct drc_eq_state *s = handle;
-	if (!s)
-		return -1;
-	s->enabled_drc = drc_enable;
-	s->enabled_eq = eq_enable;
-	return 0;
-}
-
-void audio_process_drc_eq_process(void *handle, const float *const *in,
-				  float *const *out)
-{
-	struct drc_eq_state *s = handle;
-	if (!s || !in || !*in || !out || !*out)
-		return;
-
-	const float *src = in[0];
-	float *dst = out[0];
 	int n = s->frame_size;
 
 	if (s->enabled_drc && s->enabled_eq && s->num_eq_bands > 0) {
@@ -93,9 +68,4 @@ void audio_process_drc_eq_process(void *handle, const float *const *in,
 		for (int i = 0; i < n; i++)
 			dst[i] = src[i];
 	}
-}
-
-void audio_process_drc_eq_free(void *handle)
-{
-	free(handle);
 }

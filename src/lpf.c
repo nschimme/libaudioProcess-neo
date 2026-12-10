@@ -2,44 +2,31 @@
 #include <stdint.h>
 #include <math.h>
 
-#include "audio_process.h"
+#include "core.h"
 
 /*
  * First-order IIR low-pass filter (T32+).
  *
- * State layout (int16_t[2], managed by libimp):
- *   [0] = previous output sample (Q0)
- *   [1] = alpha coefficient (Q8, range 0-256)
- *
  * Alpha is derived from cutoff/sample_rate:
  *   alpha = (1 - e^(-2*pi*fc/fs)) * 256
+ * The v1 wrapper (abi_v1.c) keeps the vendor's int16_t[2] state layout.
  */
 
-void audio_process_lpf_create(int16_t *state, int sample_rate, int cutoff_freq)
+int lpf_core_alpha_q8(int sample_rate, int cutoff_hz)
 {
-	if (!state)
-		return;
-	if (sample_rate <= 0)
-		sample_rate = 16000;
+	float ratio = (float)cutoff_hz / (float)sample_rate;
 
-	float ratio = (float)cutoff_freq / (float)sample_rate;
-
-	state[0] = 0;
 	if (ratio > 0.0f && ratio < 0.5f) {
 		double alpha = 1.0 - exp(-2.0 * M_PI * (double)ratio);
-		state[1] = (int16_t)(alpha * 256.0);
-	} else {
-		state[1] = 256;
+		return (int16_t)(alpha * 256.0);
 	}
+	return 256;
 }
 
-void audio_process_lpf_process(int16_t *state, int16_t *data, int num_samples)
+int16_t lpf_core_process(int16_t y0, int alpha_q8, int16_t *data, int num_samples)
 {
-	if (!state || !data || num_samples <= 0)
-		return;
-
-	int32_t y = state[0];
-	const int32_t alpha = state[1];
+	int32_t y = y0;
+	const int32_t alpha = alpha_q8;
 	int16_t *p = data;
 	int n = num_samples;
 
@@ -67,9 +54,5 @@ void audio_process_lpf_process(int16_t *state, int16_t *data, int num_samples)
 		n--;
 	}
 
-	state[0] = (int16_t)y;
-}
-
-void audio_process_lpf_free(void)
-{
+	return (int16_t)y;
 }

@@ -28,15 +28,20 @@ Inputs: `product_requirements.md` (requirements R1-R12 and decisions D1-D6), `de
 
 | SoC family | `libimp` reads | Wired entry points (arch doc §4.7) | SIMD | NPU | FPU | RAM class |
 |---|---|---|---|---|---|---|
-| T10 | **not read** | ? | ? | none (assumed) | ? | ? |
-| T20 | 3.9.0 (no NS/AEC API), 3.12.0 | aec/ns/agc/hpf (3.12.0) | ? | none | ? | ? |
-| T21, T23, T30 | read | aec, ns, agc, hpf; **hs on T23** | ? (vendor VOXA note says MXU2 parts exclude T21/T23, unverified) | none | ? | ? |
-| T31 | read (8 builds) | aec, ns, agc, hpf, **drc**; no hs | **MXU2** (`ojzdl`) | none (CPU) | ? | 64-128 MB camera |
-| T32, T33 | read (incl. 2.1.0) | all incl. **hs, drc_eq, lpf** | MXU2 (to confirm) | **TNPU** (Uranus) | ? | ? |
-| T40, T41 | read | hs, drc (T41) | **MXU3** (T41, `ojzdl`) | **NNA** (T41); T40: a "1.2.0-NN" `libimp` build exists, not examined | ? | T41 v4: about 13.5-17.5 MB free with the full stack |
-| A1, C100 | read | aec, ns, agc, hpf | ? | ? | ? | ? |
+| T10 | **not read** | ? | SIMD128 | none (assumed) | ? | see §6.5 |
+| T20 | 3.9.0 (no NS/AEC API), 3.12.0 | aec/ns/agc/hpf (3.12.0) | SIMD128 (MXU2.0) [brief] | none | ? | see §6.5 |
+| T21 | read | aec, ns, agc, hpf | none stated (consistent with the vendor VOXA note that MXU2 parts exclude T21) | none | ? | see §6.5 |
+| T23 | read | aec, ns, agc, hpf; **hs on T23** | ? (no datasheet) | none | ? | see §6.5 |
+| T30 | read | aec, ns, agc, hpf | SIMD128 | none | ? | see §6.5 |
+| T31 | read (8 builds) | aec, ns, agc, hpf, **drc**; no hs | SIMD128 (MXU2) on N/X/ZL/ZX/A; **none on T31L** | none (CPU) | yes | 64 MB (T31N) to 128 MB; "64-128 MB camera" |
+| T32, T32Pro, T33 | read (incl. 2.1.0) | all incl. **hs, drc_eq, lpf** | SIMD128 | **TNPU** | ? | see §6.5 |
+| T40, T41 | read | hs, drc (T41) | SIMD512 (the OGX threads call it MXU3; not an Ingenic name) | T41: 1.2 Tops int8 (OGX calls it NNA); T40: "1.2.0-NN" `libimp` build exists, not examined | yes | T41 v4: about 13.5-17.5 MB free with the full stack (measured) |
+| A1 | read | aec, ns, agc, hpf | SIMD512 [brief] | AI engine (size not read) | ? | see §6.5 |
+| C100 | read | aec, ns, agc, hpf | ? | ? | ? | see §6.5 |
 
-Blank cells are filled from CPU manuals and toolchains before any tier is hard-coded (section 12). Two facts bound the design:
+Values (MHz, Tops, RAM sizes), page numbers and the evidence tag are in `related_raptor_hal_nn_api.md` §6, the hardware-fact owner; this table was corrected from it on 2026-12-10.
+
+Remaining blank cells are filled from CPU manuals and toolchains before any tier is hard-coded (section 12). Two facts bound the design:
 - **Float already ships on every one of these SoCs** (the oracle's NS and AEC are float, and so is this library). "Some SoCs need fixed point" is a **hypothesis to measure**. The gate weights FP instructions 3.70 against 1.35 for others (gate §3b): float is expensive, not impossible.
 - **The perf gate models one core only** (`qemu-mipsel -cpu XBurstR2` with howvec); any tier-specific kernel is unmeasured until the harness grows (section 10).
 

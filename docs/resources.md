@@ -42,6 +42,11 @@ current state before using. Nothing here has been downloaded or evaluated. Licen
 | torchmetrics (SI-SDR and others), pyloudnorm, NISQA | Extra report-only metrics; loudness normalisation | [memory] |
 | Microsoft DNS Challenge data-synthesis scripts | Mixing recipes already referenced by H1/H2 | [memory] |
 
+## 3b. Vendor documentation archive
+| Resource | What it offers | Evidence |
+|---|---|---|
+| `../ingenic-docs/text/` (Ingenic Documentation Archive, Markdown mirror of vendor PDFs; per-chip `INDEX.md`, `<!-- page N -->` anchors, prefer `.min.md`) | Datasheets, programming manuals, SDK API references for T10-T41, A1, C100; the source for `related_raptor_hal_nn_api.md` §6 | [checked: local archive, read 2026-12-10] |
+
 ## 4. What this suggests
 - **Wind (R4):** start from the RWTH database (licence clear) mixed with EARS/LibriSpeech-style clean speech at set SNRs, then add TUM if its licence allows.
 - **Event preservation (S12):** build labelled mixes with Scaper from FSD50K/ESC-50 alarm and glass-break classes; keep them out of the NS tuning sets.

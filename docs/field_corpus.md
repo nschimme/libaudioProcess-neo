@@ -46,7 +46,7 @@ Per camera and per scenario: 60 s minimum, effects off first, then optional effe
 4. **Transients and ambience:** claps, footsteps, doors, a vehicle, rain; for S12 also an alarm tone (smoke/siren recording played back).
 5. **Wind** (outdoor cameras, windy day), per D10.
 6. **Talkback/echo:** the camera's speaker playing a far-end signal while someone speaks (double talk), with the far-end ring captured.
-7. **Several cameras and SoCs:** Wyze Cam v3 (T31, GC2053), Noorio T110 and others; the same scenarios so camera-to-camera differences (comb frequency follows each unit's frame clock) are visible.
+7. **Several cameras and SoCs:** Wyze Cam v3 (T31, GC2053), Noorio T110 (T41-class, XBurst2) and others; the same scenarios so camera-to-camera differences (comb frequency follows each unit's frame clock) are visible.
 8. A **development set** for tuning and a **sealed set** for one-time scoring (R5); recordings of the same camera and day must not straddle the split.
    **Proposal (2026-12-09, for the maintainer's decision; nothing sealed yet).** Every clip is development data today. The split unit is **camera x day**: the Noorio T110 take of 2026-12-09 stays development; sealed data must come from a **different camera or a later day** and be captured *after* the rows of `quality_gate_proposal.md` §3k and their margins are written. Minimum sealed capture: the §3k scenarios (quiet room day and night, speech at 1 m and 3 m, claps, a **louder footstep path**, a vehicle) and **wind** on an outdoor camera, with the camera and day logged in the manifest. A sealed clip is scored once, then moves to spent, as for the held-out sets.
 

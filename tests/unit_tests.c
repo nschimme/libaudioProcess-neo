@@ -1685,6 +1685,20 @@ static void test_agc_core_modes(void)
 		agc_core_run(g, x, b, n, rate); agc_core_free(g);
 		d0 = agc_rms_db(b, b30) - agc_rms_db(x, b30);
 		ASSERT_TRUE(fabs(d0 - 12.0) < 0.05, "configure to mode 4 applies the fixed gain");
+		/* back from 4 to 2 on a running core: the adaptation runs again (the -10 dBFS burst is not held at +12 dB) */
+		g = agc_core_create(rate, 0, 255, 4, c12);
+		agc_core_run(g, x, b, (size_t)rate * 2, rate);
+		agc_core_configure(g, 0, 255, 2, rate, c12);
+		agc_core_run(g, x + rs * 2, b + rs * 2, rs * 3, rate);
+		d1 = agc_rms_db(b + rs * 5 / 2, rs / 2) - agc_rms_db(x + rs * 5 / 2, rs / 2);   /* end of the burst */
+		{
+			struct modern_agc *r = agc_core_create(rate, 0, 255, 2, c12);
+			agc_core_run(r, x, a, n, rate); agc_core_free(r);
+			double dr = agc_rms_db(a + rs * 5 / 2, rs / 2) - agc_rms_db(x + rs * 5 / 2, rs / 2);
+			printf("  4->2 burst delta %+.2f dB, fresh mode 2 %+.2f dB\n", d1, dr);
+		}
+		ASSERT_TRUE(d1 < 2.0, "mode 4 to 2: the gain adapts again");
+		agc_core_free(g);
 		free(x); free(a); free(b);
 	}
 	printf("  -> PASS\n");

@@ -197,8 +197,13 @@ int agc_core_configure(struct modern_agc *st, int min_level, int max_level,
 	agc_params(st);
 	if (rate_changed)
 		agc_reset(st);
-	if (st->mode == 4)
+	if (st->mode == 4) {
 		agc_fixed_gain(st);
+	} else if (st->sub_pos >= st->sub_len) {
+		/* back from mode 4: its block length was unreachable, so the position is far past the real one */
+		st->sub_pos = 0;
+		st->block_peak = 0;
+	}
 	return 0;
 }
 

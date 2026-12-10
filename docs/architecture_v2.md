@@ -178,6 +178,7 @@ Decided so far: D1-D9 (`product_requirements.md` §3), including edge-first plac
 5. **Fixed point (K1) and SIMD (K2):** measure first (extend the perf model or measure on cameras)?
 6. **ML plugin (M1):** now, or after the NN stack has state tensors and an audio lane?
 7. **Pre-registration:** which rows of `test_harness_impact.md` become gates, and how Mode 1 is defined as a measurable clause.
+8. **Source of truth and the OpenIMP branch (opened 2026-12-10).** The local OpenIMP branch `audio-fx-layer` embeds a renamed copy of this repository's algorithms and stops loading `libaudioProcess.so`; the 2026-12-09 proposal froze this repository. The maintainer constraint (works under the vendor `libimp` or OpenIMP; OpenIMP lacks T32, T33, ZRT) makes that a fork risk. Options: (a) this repo is the single home and OpenIMP's copy is synced from it or loads it; (b) two homes with a parity test (`fx-equiv`) as the only link. Recommended: (a). Backport list in `HANDOFF_next_session.md` step 6. v2 exports stay additive and `dlsym`-detected, which also serves vendor-`libimp` cameras once a streamer or OpenIMP calls them.
 8. **Add-ons:** signatures required? Location?
 
 ## 13. Non-goals and risks

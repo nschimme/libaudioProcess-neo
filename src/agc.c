@@ -142,6 +142,7 @@ static void agc_fixed_gain(struct modern_agc *st)
 	st->gain = (int32_t)g;
 	st->gain_goal = (int32_t)(g >> 6);
 	st->gain_step = 0;
+	st->sub_len = 1 << 30;   /* the block-end adaptation is never reached */
 	st->pause = st->pause_applied = 1 << 16;
 }
 
@@ -291,37 +292,6 @@ static void agc_block_update(struct modern_agc *st)
 	st->pause_applied = st->pause;
 }
 
-/* Mode 4: a constant gain, no adaptation. A small loop of its own, so the adaptive path carries no mode test and
- * the code is not duplicated (gate 3t cost rows). The gain is st->gain (Q22), set by agc_fixed_gain. */
-static int agc_run_fixed(struct modern_agc *st, const int16_t *const *in_near,
-			 size_t num_bands, size_t samples, int16_t *const *out,
-			 uint8_t *saturation_warning)
-{
-	const int limiter_on = st->config.limiterEnable;
-	const int32_t g11 = st->gain >> 11;
-	const int32_t g16 = st->gain >> 6;
-	int32_t peak = 0;
-
-	for (size_t i = 0; i < samples; i++) {
-		int32_t x = in_near[0][i];
-		int32_t a = x < 0 ? -x : x;
-		if (a > peak)
-			peak = a;
-		int32_t y = g11 <= 65535 ? (x * g11 + 1024) >> 11
-					 : (int32_t)(((int64_t)x * g11 + 1024) >> 11);
-		out[0][i] = ((uint32_t)(y + AGC_LIM_THR) > (uint32_t)(2 * AGC_LIM_THR))
-			    ? agc_out(y, limiter_on) : (int16_t)y;
-	}
-	for (size_t b = 1; b < num_bands; b++)
-		for (size_t i = 0; i < samples; i++) {
-			int32_t y = (int32_t)(((int64_t)in_near[b][i] * g16 + 32768) >> 16);
-			out[b][i] = agc_out(y, limiter_on);
-		}
-	if (saturation_warning)
-		*saturation_warning = (int64_t)peak * st->gain > ((int64_t)32000 << 22);
-	return 0;
-}
-
 static int agc_run(struct modern_agc *st, const int16_t *const *in_near,
 		   size_t num_bands, size_t samples, int16_t *const *out,
 		   uint8_t *saturation_warning)
@@ -439,8 +409,12 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 			*saturation_warning = 0;
 		return 0;
 	}
-	if (st->mode == 4)
-		return agc_run_fixed(st, in_near, num_bands, samples, out, saturation_warning);
+	if (st->mode == 4) {
+		/* fixed gain through the same loop: the gain step is 0 and the block length is so long that the
+		 * adaptation never runs (agc_fixed_gain); only the peak and position are reset per call */
+		st->block_peak = 0;
+		st->sub_pos = 0;
+	}
 	return agc_run(st, in_near, num_bands, samples, out, saturation_warning);
 }
 

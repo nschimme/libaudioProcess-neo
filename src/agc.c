@@ -291,26 +291,13 @@ static void agc_block_update(struct modern_agc *st)
 	st->pause_applied = st->pause;
 }
 
-int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
-		      size_t num_bands, size_t samples, int16_t *const *out,
-		      int32_t in_mic_level, int32_t *out_mic_level,
-		      uint8_t *saturation_warning)
+/* The adaptive (adapt = 1) and fixed-gain (adapt = 0) paths are two specialisations of one body, so the adaptive
+ * path carries no mode test inside its loop (gate 3t cost row). */
+static inline __attribute__((always_inline))
+int agc_run(struct modern_agc *st, const int16_t *const *in_near,
+	    size_t num_bands, size_t samples, int16_t *const *out,
+	    uint8_t *saturation_warning, const int adapt)
 {
-	if (!st || !in_near || !*in_near || !out || !*out || samples == 0)
-		return -1;
-
-	if (out_mic_level)
-		*out_mic_level = in_mic_level;
-
-	if (st->mode == 0) {
-		for (size_t b = 0; b < num_bands; b++)
-			if (out[b] != in_near[b])
-				memmove(out[b], in_near[b], samples * sizeof(int16_t));
-		if (saturation_warning)
-			*saturation_warning = 0;
-		return 0;
-	}
-
 	const int limiter_on = st->config.limiterEnable;
 	uint8_t saturated = 0;
 
@@ -396,11 +383,11 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 
 		pos += run;
 		if (st->sub_pos == st->sub_len) {
-			if (st->mode == 4) {   /* fixed gain: no adaptation */
+			if (adapt) {
+				agc_block_update(st);
+			} else {   /* fixed gain: no adaptation */
 				st->sub_pos = 0;
 				st->block_peak = 0;
-			} else {
-				agc_block_update(st);
 			}
 		}
 	}
@@ -409,6 +396,30 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 		*saturation_warning = saturated;
 
 	return 0;
+}
+
+int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
+		      size_t num_bands, size_t samples, int16_t *const *out,
+		      int32_t in_mic_level, int32_t *out_mic_level,
+		      uint8_t *saturation_warning)
+{
+	if (!st || !in_near || !*in_near || !out || !*out || samples == 0)
+		return -1;
+
+	if (out_mic_level)
+		*out_mic_level = in_mic_level;
+
+	if (st->mode == 0) {
+		for (size_t b = 0; b < num_bands; b++)
+			if (out[b] != in_near[b])
+				memmove(out[b], in_near[b], samples * sizeof(int16_t));
+		if (saturation_warning)
+			*saturation_warning = 0;
+		return 0;
+	}
+	if (st->mode == 4)
+		return agc_run(st, in_near, num_bands, samples, out, saturation_warning, 0);
+	return agc_run(st, in_near, num_bands, samples, out, saturation_warning, 1);
 }
 
 void agc_core_free(struct modern_agc *st)

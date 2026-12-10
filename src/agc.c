@@ -292,6 +292,19 @@ static void agc_block_update(struct modern_agc *st)
 	st->pause_applied = st->pause;
 }
 
+/* mode 0: out equals in (kept out of line so the processing function stays a leaf: no extra register saves) */
+static __attribute__((noinline))
+int agc_passthrough(const int16_t *const *in_near, size_t num_bands, size_t samples,
+		    int16_t *const *out, uint8_t *saturation_warning)
+{
+	for (size_t b = 0; b < num_bands; b++)
+		if (out[b] != in_near[b])
+			memmove(out[b], in_near[b], samples * sizeof(int16_t));
+	if (saturation_warning)
+		*saturation_warning = 0;
+	return 0;
+}
+
 static int agc_run(struct modern_agc *st, const int16_t *const *in_near,
 		   size_t num_bands, size_t samples, int16_t *const *out,
 		   uint8_t *saturation_warning)
@@ -401,14 +414,8 @@ int agc_core_process(struct modern_agc *st, const int16_t *const *in_near,
 	if (out_mic_level)
 		*out_mic_level = in_mic_level;
 
-	if (st->mode == 0) {
-		for (size_t b = 0; b < num_bands; b++)
-			if (out[b] != in_near[b])
-				memmove(out[b], in_near[b], samples * sizeof(int16_t));
-		if (saturation_warning)
-			*saturation_warning = 0;
-		return 0;
-	}
+	if (st->mode == 0)
+		return agc_passthrough(in_near, num_bands, samples, out, saturation_warning);
 	if (st->mode == 4) {
 		/* fixed gain through the same loop: the gain step is 0 and the block length is so long that the
 		 * adaptation never runs (agc_fixed_gain); only the peak and position are reset per call */
